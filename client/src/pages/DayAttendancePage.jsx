@@ -480,15 +480,9 @@ export default function DayAttendancePage() {
                   <input
                     id="attendance-date"
                     type="date"
-                    min={today}
                     value={date}
                     onChange={(e) => {
                       const nextDate = e.target.value;
-                      if (nextDate && nextDate < today) {
-                        showToast('Previous dates cannot be selected for attendance marking.', 'error');
-                        setDate(today);
-                        return;
-                      }
                       setDate(nextDate || today);
                     }}
                     className="input-light pl-10 font-semibold min-h-[44px]"

@@ -254,9 +254,6 @@ router.post('/:target', authMiddleware, async (req, res, next) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       return res.status(400).json({ message: 'A valid date (YYYY-MM-DD) is required.' });
     }
-    if (date < getTodayDateString()) {
-      return res.status(400).json({ message: 'Cannot submit attendance for a past date.' });
-    }
 
     const defaultDayLabel =
       scope.type === 'day'
