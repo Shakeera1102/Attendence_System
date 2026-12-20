@@ -1,0 +1,86 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif;
+    background-color: #f4f8ff;
+    color: #1e293b;
+  }
+
+  body {
+    min-height: 100vh;
+    background-color: #f4f8ff;
+    background-image:
+      radial-gradient(at 0% 0%, rgba(219, 234, 254, 0.72) 0px, transparent 50%),
+      radial-gradient(at 100% 0%, rgba(224, 231, 255, 0.68) 0px, transparent 50%),
+      radial-gradient(at 50% 100%, rgba(239, 246, 255, 0.8) 0px, transparent 55%);
+    background-attachment: fixed;
+    color: #1e293b;
+  }
+
+  input,
+  select,
+  textarea {
+    color: #1e293b;
+  }
+}
+
+/* Soft ice-blue custom scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #eff6ff;
+}
+::-webkit-scrollbar-thumb {
+  background: #bfdbfe;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #60a5fa;
+}
+
+@layer components {
+  .club-card {
+    @apply bg-white rounded-2xl border border-[#E0ECFF] shadow-soft;
+  }
+
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#3B82F6] to-[#2563EB] px-5 py-2.5 text-sm font-semibold text-white shadow-md shadow-blue-200/75 transition-all duration-150 hover:from-[#2563EB] hover:to-[#1D4ED8] hover:shadow-lg hover:shadow-blue-200/90 active:scale-[0.98] disabled:opacity-60 disabled:cursor-not-allowed;
+  }
+
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-[#1E293B] border border-[#DBEAFE] shadow-sm transition-all duration-150 hover:bg-[#EFF6FF] hover:border-[#3B82F6] hover:text-[#1D4ED8] active:scale-[0.98] disabled:opacity-60 disabled:cursor-not-allowed;
+  }
+
+  .btn-indigo {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-[#E0E7FF] px-4 py-2.5 text-sm font-semibold text-[#3730A3] border border-[#C7D2FE] transition-all duration-150 hover:bg-[#C7D2FE] active:scale-[0.98] disabled:opacity-60 disabled:cursor-not-allowed;
+  }
+
+  .btn-mint {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-[#D1FAE5] px-4 py-2.5 text-sm font-semibold text-[#065F46] border border-[#A7F3D0] transition-all duration-150 hover:bg-[#A7F3D0] active:scale-[0.98] disabled:opacity-60 disabled:cursor-not-allowed;
+  }
+
+  .input-light {
+    @apply w-full rounded-xl border border-[#DBEAFE] bg-[#F8FBFF] px-3.5 py-2.5 text-sm text-[#1E293B] placeholder-[#94A3B8] transition-all duration-150 focus:border-[#2563EB] focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#DBEAFE];
+  }
+}
+
+@keyframes slideUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-slide-up {
+  animation: slideUp 0.22s ease-out;
+}
