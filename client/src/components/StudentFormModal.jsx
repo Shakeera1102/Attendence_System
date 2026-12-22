@@ -8,9 +8,13 @@ export default function StudentFormModal({
   onClose,
   mode = 'add', // 'add' | 'edit'
   initialStudent = null,
+  lockedBatchId = null,
+  lockedSection = null,
+  roomLabel = '',
   onSubmit,
   submitting = false,
 }) {
+  const isSectionLocked = mode === 'add' && Boolean(lockedSection && lockedBatchId);
   const [regNo, setRegNo] = useState('');
   const [name, setName] = useState('');
   const [batchId, setBatchId] = useState(1);
@@ -25,6 +29,11 @@ export default function StudentFormModal({
       setName(initialStudent.name || '');
       setBatchId(bId);
       setSection(initialStudent.section || BATCH_SECTIONS[bId][0]);
+    } else if (isSectionLocked) {
+      setRegNo('');
+      setName('');
+      setBatchId(Number(lockedBatchId));
+      setSection(lockedSection);
     } else {
       setRegNo('');
       setName('');
@@ -32,7 +41,7 @@ export default function StudentFormModal({
       setSection(BATCH_SECTIONS[1][0]);
     }
     setError('');
-  }, [isOpen, mode, initialStudent]);
+  }, [isOpen, mode, initialStudent, isSectionLocked, lockedBatchId, lockedSection]);
 
   const handleBatchChange = (nextBatchId) => {
     const id = Number(nextBatchId);
@@ -72,10 +81,18 @@ export default function StudentFormModal({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={mode === 'add' ? 'Add Student' : 'Edit Student Details'}
+      title={
+        mode === 'add'
+          ? isSectionLocked
+            ? `Add Student to Section ${lockedSection}`
+            : 'Add Student'
+          : 'Edit Student Details'
+      }
       subtitle={
         mode === 'add'
-          ? 'Add a new student to MongoDB Atlas. They will automatically appear in their scheduled days.'
+          ? isSectionLocked
+            ? `Student will be added permanently to Section ${lockedSection} (Batch ${lockedBatchId}${roomLabel ? `, ${roomLabel}` : ''}).`
+            : 'Add a new student to MongoDB Atlas. They will automatically appear in their scheduled days.'
           : 'Update Registration Number or Student Name in MongoDB Atlas.'
       }
     >
@@ -122,8 +139,8 @@ export default function StudentFormModal({
             <select
               value={batchId}
               onChange={(e) => handleBatchChange(e.target.value)}
-              className="input-light font-semibold min-h-[44px]"
-              disabled={mode === 'edit'}
+              className="input-light font-semibold min-h-[44px] disabled:bg-[#F1F5F9] disabled:text-[#475569] disabled:cursor-not-allowed"
+              disabled={mode === 'edit' || isSectionLocked}
               required
             >
               <option value={1}>Batch 1</option>
@@ -134,13 +151,13 @@ export default function StudentFormModal({
 
           <div>
             <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-[#64748B]">
-              Section
+              Section <span className="text-[#2563EB]">*</span>
             </label>
             <select
               value={section}
               onChange={(e) => setSection(e.target.value)}
-              className="input-light font-semibold min-h-[44px]"
-              disabled={mode === 'edit'}
+              className="input-light font-semibold min-h-[44px] disabled:bg-[#F1F5F9] disabled:text-[#475569] disabled:cursor-not-allowed"
+              disabled={mode === 'edit' || isSectionLocked}
             >
               {filteredSections.map((sec) => (
                 <option key={sec} value={sec}>
@@ -150,6 +167,13 @@ export default function StudentFormModal({
             </select>
           </div>
         </div>
+
+        {isSectionLocked && roomLabel && (
+          <div className="flex items-center justify-between rounded-xl border border-[#E0ECFF] bg-[#F8FBFF] px-3.5 py-2.5 text-xs">
+            <span className="font-bold uppercase tracking-wide text-[#64748B]">Assigned Room</span>
+            <span className="font-bold text-[#1D4ED8]">{roomLabel}</span>
+          </div>
+        )}
 
         {mode === 'add' && (
           <div className="flex items-center gap-2 rounded-xl border border-[#DBEAFE] bg-[#EFF6FF] px-3.5 py-2.5 text-xs font-semibold text-[#1D4ED8]">

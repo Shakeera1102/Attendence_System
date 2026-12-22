@@ -263,17 +263,21 @@ export default function AttendanceOverviewPage() {
         {/* Date Range Banner & 4-Column Table */}
         <section className="club-card overflow-hidden">
           <div className="border-b border-[#E0ECFF] bg-[#EFF6FF]/70 px-5 py-3.5 sm:px-6 flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm font-bold text-[#1D4ED8]">
-              From: <span className="font-mono">{startDate}</span> to{' '}
-              <span className="font-mono">{endDate}</span>
-            </p>
+            <div>
+              <p className="text-sm font-bold text-[#1D4ED8]">
+                Overall Attendance up to <span className="font-mono">{endDate}</span>
+              </p>
+              <p className="text-xs text-[#475569]">
+                Calculated cumulatively from all previous sessions (starts at 100%, reduced by absences).
+              </p>
+            </div>
             <div className="flex items-center gap-3 text-xs font-semibold text-[#64748B]">
               <span className="inline-flex items-center gap-1.5">
                 <Users className="h-3.5 w-3.5 text-[#2563EB]" />
                 {filteredRows.length} Students
               </span>
               <span>•</span>
-              <span>{sessionsMatched} Saved Sessions in Range</span>
+              <span>{sessionsMatched} Total Sessions Included</span>
             </div>
           </div>
 
@@ -323,17 +327,27 @@ export default function AttendanceOverviewPage() {
                         </span>
                       </td>
                       <td className="px-5 py-3 text-right whitespace-nowrap">
-                        <span
-                          className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-bold ${
-                            row.percentageValue >= 75
-                              ? 'bg-[#D1FAE5] text-[#065F46]'
-                              : row.percentageValue > 0
-                              ? 'bg-[#DBEAFE] text-[#1D4ED8]'
-                              : 'bg-[#F1F5F9] text-[#64748B]'
-                          }`}
-                        >
-                          {row.attendancePercentage}
-                        </span>
+                        <div className="inline-flex items-center justify-end gap-2">
+                          {row.totalSessions > 0 ? (
+                            <span className="text-[11px] font-semibold text-[#64748B]">
+                              {row.present}/{row.totalSessions}
+                              {row.absent > 0 ? ` (${row.absent}A)` : ''}
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-[#94A3B8]">No absences</span>
+                          )}
+                          <span
+                            className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-bold ${
+                              row.percentageValue >= 75
+                                ? 'bg-[#D1FAE5] text-[#065F46]'
+                                : row.percentageValue >= 50
+                                ? 'bg-[#FEF3C7] text-[#92400E]'
+                                : 'bg-[#FEE2E2] text-[#991B1B]'
+                            }`}
+                          >
+                            {row.attendancePercentage}
+                          </span>
+                        </div>
                       </td>
                     </tr>
                   ))}

@@ -6,10 +6,24 @@ import { useAuth } from '../context/AuthContext';
 export default function Navbar({
   showBack = false,
   backTo = '/dashboard',
-  backLabel = 'Back to Dashboard',
+  backLabel = 'Back',
 }) {
   const { user, logout, isAuthenticated } = useAuth();
   const navigate = useNavigate();
+
+  const handleBack = () => {
+    // React Router tracks in-app history index in window.history.state.idx
+    const hasInAppHistory =
+      typeof window !== 'undefined' &&
+      typeof window.history.state?.idx === 'number' &&
+      window.history.state.idx > 0;
+
+    if (hasInAppHistory) {
+      navigate(-1);
+    } else {
+      navigate(backTo);
+    }
+  };
 
   const handleLogout = () => {
     logout();
@@ -21,15 +35,16 @@ export default function Navbar({
       <div className="mx-auto flex h-14 sm:h-16 max-w-7xl items-center justify-between gap-2 px-3 sm:px-6 lg:px-8">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           {showBack && (
-            <Link
-              to={backTo}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#DBEAFE] bg-[#EFF6FF] px-2.5 sm:px-3 text-xs sm:text-sm font-semibold text-[#1D4ED8] transition hover:bg-[#DBEAFE] shrink-0"
+            <button
+              type="button"
+              onClick={handleBack}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#DBEAFE] bg-[#EFF6FF] px-2.5 sm:px-3 text-xs sm:text-sm font-semibold text-[#1D4ED8] transition hover:bg-[#DBEAFE] shrink-0 active:scale-[0.98]"
               aria-label={backLabel}
             >
               <ArrowLeft className="h-4 w-4 shrink-0" />
               <span className="hidden md:inline">{backLabel}</span>
               <span className="md:hidden">Back</span>
-            </Link>
+            </button>
           )}
 
           <Link

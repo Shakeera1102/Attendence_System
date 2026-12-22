@@ -10,6 +10,7 @@ const {
   getBatchIdForSection,
   getBatchName,
 } = require('../data/dayAllocations');
+const { getISTWeekdayInfo } = require('../utils/timezone');
 
 const router = express.Router();
 
@@ -56,7 +57,7 @@ router.get('/', authMiddleware, async (req, res, next) => {
       };
     });
 
-    return res.json({ days });
+    return res.json({ days, todayIST: getISTWeekdayInfo() });
   } catch (err) {
     return next(err);
   }
@@ -130,6 +131,7 @@ router.get('/:day/students', authMiddleware, async (req, res, next) => {
         rooms: alloc.rooms,
         sections: orderedSections,
       },
+      todayIST: getISTWeekdayInfo(),
       totalStudents: students.length,
       sections,
     });

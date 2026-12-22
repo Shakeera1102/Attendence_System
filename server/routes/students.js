@@ -7,6 +7,7 @@ const {
   BATCH_SECTIONS,
   getBatchIdForSection,
   getBatchName,
+  getRoomMapForDay,
 } = require('../data/dayAllocations');
 
 const router = express.Router();
@@ -72,6 +73,9 @@ router.post('/', authMiddleware, async (req, res, next) => {
       order,
     });
 
+    const roomMap = req.body.dayKey ? getRoomMapForDay(req.body.dayKey) : new Map();
+    const room = roomMap.get(student.section) || String(req.body.room || '').trim();
+
     return res.status(201).json({
       message: 'Student added successfully.',
       student: {
@@ -79,6 +83,7 @@ router.post('/', authMiddleware, async (req, res, next) => {
         batchId: student.batchId,
         batchName: getBatchName(student.batchId, student.section),
         section: student.section,
+        room,
         regNo: student.regNo,
         name: student.name,
         order: student.order,

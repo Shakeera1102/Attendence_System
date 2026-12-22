@@ -38,12 +38,95 @@ export function getBatchNameForSection(section) {
   return id ? `Batch ${id}` : 'Unassigned';
 }
 
+export const APP_TIMEZONE = 'Asia/Kolkata';
+export const SCHEDULED_DAY_KEYS = ['monday', 'thursday', 'saturday'];
+
+function getISTParts(date = new Date()) {
+  const formatter = new Intl.DateTimeFormat('en-US', {
+    timeZone: APP_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    weekday: 'long',
+  });
+  const parts = formatter.formatToParts(date);
+  const map = {};
+  for (const p of parts) {
+    if (p.type !== 'literal') map[p.type] = p.value;
+  }
+  return map;
+}
+
+export function getISTDateString(date = new Date()) {
+  const parts = getISTParts(date);
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+export function getISTWeekdayInfo(date = new Date()) {
+  const parts = getISTParts(date);
+  const dayLabel = parts.weekday;
+  const dayKey = String(dayLabel || '').toLowerCase();
+  return {
+    timezone: APP_TIMEZONE,
+    date: `${parts.year}-${parts.month}-${parts.day}`,
+    dayLabel,
+    dayKey,
+    isScheduledDay: SCHEDULED_DAY_KEYS.includes(dayKey),
+  };
+}
+
 export function getTodayDateString() {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  return getISTDateString();
+}
+
+export function formatDDMMYYYY(dateStr) {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr || '';
+  const [y, m, d] = dateStr.split('-');
+  return `${d}-${m}-${y}`;
+}
+
+export function getDateWeekdayInfo(dateStr) {
+  const valid = /^\d{4}-\d{2}-\d{2}$/.test(String(dateStr || ''));
+  if (!valid) return null;
+  const dayLabel = getDayFromDateString(dateStr);
+  if (!dayLabel) return null;
+  const dayKey = dayLabel.toLowerCase();
+  return {
+    date: dateStr,
+    dayLabel,
+    dayKey,
+    isScheduledDay: SCHEDULED_DAY_KEYS.includes(dayKey),
+  };
+}
+
+/**
+ * Returns the most recent date (including `refDateStr`) matching `targetDayKey`
+ * (e.g. monday, thursday, saturday).
+ */
+export function getMostRecentDateForDay(targetDayKey, refDateStr = getISTDateString()) {
+  const targetIdx = WEEKDAYS.findIndex(
+    (w) => w.toLowerCase() === String(targetDayKey || '').trim().toLowerCase()
+  );
+  if (targetIdx === -1 || !/^\d{4}-\d{2}-\d{2}$/.test(refDateStr)) return refDateStr;
+  const [y, m, d] = refDateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const diff = (dt.getUTCDay() - targetIdx + 7) % 7;
+  dt.setUTCDate(dt.getUTCDate() - diff);
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+export function getDayAccessWarningMessage(targetDayKey, selectedInfo) {
+  const info = selectedInfo || getISTWeekdayInfo();
+  const target = String(targetDayKey || '').trim().toLowerCase();
+  const targetLabel = target ? target.charAt(0).toUpperCase() + target.slice(1) : 'Selected';
+  const formatted = formatDDMMYYYY(info.date);
+  if (info.isScheduledDay) {
+    return `Selected date (${formatted}) is ${info.dayLabel}. Please take attendance using the ${info.dayLabel} Attendance Dashboard.`;
+  }
+  return `Selected date (${formatted}) is ${info.dayLabel}. ${targetLabel} attendance can only be taken for ${targetLabel} dates (Scheduled days: Monday, Thursday, and Saturday).`;
 }
 
 export function getDayFromDateString(dateStr) {

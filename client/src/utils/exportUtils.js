@@ -29,8 +29,8 @@ export function exportReportToExcel({
   const batchLabel = batchFilter === 'all' ? 'All Batches' : `Batch ${batchFilter}`;
 
   const sheetData = [
-    ['Vignan Coding Club — Attendance Report'],
-    [`From: ${startDate} to ${endDate}`, `Day: ${dayLabel}`, `Batch: ${batchLabel}`, `Total Students: ${rows.length}`],
+    ['Vignan Coding Club — Overall Attendance Report'],
+    [`Overall Attendance up to ${endDate} (Baseline: 100%)`, `Day: ${dayLabel}`, `Batch: ${batchLabel}`, `Total Students: ${rows.length}`],
     [],
     ['Reg No', 'Name', 'Batch Name', 'Attendance Percentage (%)'],
   ];
@@ -40,7 +40,7 @@ export function exportReportToExcel({
       row.regNo || '',
       row.name || '',
       row.batchName || '',
-      row.attendancePercentage || '0.00%',
+      row.attendancePercentage || '100.00%',
     ]);
   }
 
@@ -103,13 +103,13 @@ export function exportReportToPDF({
   doc.setTextColor(29, 78, 216); // #1D4ED8
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(16);
-  doc.text('Vignan Coding Club — Attendance Report', marginX + 18, 52);
+  doc.text('Vignan Coding Club — Overall Attendance Report', marginX + 18, 52);
 
   doc.setTextColor(71, 85, 105); // #475569
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.5);
   doc.text(
-    `From: ${startDate} to ${endDate}   |   Day: ${dayLabel}   |   Batch: ${batchLabel}   |   Students: ${rows.length}`,
+    `Overall up to: ${endDate} (Baseline 100%)   |   Day: ${dayLabel}   |   Batch: ${batchLabel}   |   Students: ${rows.length}`,
     marginX + 18,
     74
   );
@@ -118,7 +118,7 @@ export function exportReportToPDF({
     row.regNo || '',
     row.name || '—',
     row.batchName || '',
-    row.attendancePercentage || '0.00%',
+    row.attendancePercentage || '100.00%',
   ]);
 
   autoTable(doc, {

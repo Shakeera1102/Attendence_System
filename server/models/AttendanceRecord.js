@@ -41,6 +41,103 @@ const attendanceEntrySchema = new mongoose.Schema(
       enum: ['Present', 'Absent', 'Unmarked'],
       default: 'Unmarked',
     },
+    clientUpdatedAt: {
+      type: Number,
+      default: 0,
+    },
+    updatedAt: {
+      type: Date,
+      default: Date.now,
+    },
+  },
+  { _id: false }
+);
+
+const sectionConfirmationSchema = new mongoose.Schema(
+  {
+    section: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    batchId: {
+      type: Number,
+      enum: [1, 2, 3],
+    },
+    room: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    status: {
+      type: String,
+      enum: ['pending', 'confirmed'],
+      default: 'pending',
+    },
+    confirmedAt: {
+      type: Date,
+    },
+    confirmedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+    },
+    reopenedAt: {
+      type: Date,
+    },
+    reopenedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+    },
+    reopenCount: {
+      type: Number,
+      default: 0,
+    },
+    reopenReason: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    total: {
+      type: Number,
+      default: 0,
+    },
+    present: {
+      type: Number,
+      default: 0,
+    },
+    absent: {
+      type: Number,
+      default: 0,
+    },
+  },
+  { _id: false }
+);
+
+const auditLogEntrySchema = new mongoose.Schema(
+  {
+    action: {
+      type: String,
+      enum: ['section_confirmed', 'section_reopened', 'session_submitted'],
+      required: true,
+    },
+    section: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    note: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    by: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+    },
+    at: {
+      type: Date,
+      default: Date.now,
+    },
   },
   { _id: false }
 );
@@ -73,9 +170,30 @@ const attendanceRecordSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    status: {
+      type: String,
+      enum: ['draft', 'submitted'],
+      default: 'submitted',
+      index: true,
+    },
     records: {
       type: [attendanceEntrySchema],
       default: [],
+    },
+    sectionConfirmations: {
+      type: [sectionConfirmationSchema],
+      default: [],
+    },
+    auditLog: {
+      type: [auditLogEntrySchema],
+      default: [],
+    },
+    submittedAt: {
+      type: Date,
+    },
+    submittedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
     },
     updatedBy: {
       type: mongoose.Schema.Types.ObjectId,

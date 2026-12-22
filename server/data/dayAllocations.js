@@ -32,9 +32,9 @@ const BATCH_NAMES = {
 };
 
 // Strict Day-to-Batch mapping (03:00 PM - 03:45 PM)
-// Monday   = Batch 1 + Batch 2 (245 students)
-// Thursday = Batch 1 + Batch 3 (323 students)
-// Saturday = Batch 2 + Batch 3 (248 students)
+// Monday   = Batch 1 + Batch 2 (12 sections, 245 students)
+// Thursday = Batch 1 + Batch 3 (13 sections, 323 students)
+// Saturday = Batch 2 + Batch 3 (11 sections, 248 students)
 const DAY_ALLOCATIONS = {
   monday: {
     dayKey: 'monday',
@@ -45,7 +45,7 @@ const DAY_ALLOCATIONS = {
     subtitle: 'II Year B.Tech • Sem-II',
     rooms: [
       { room: 'Room 301', sections: ['II-1', 'II-2', 'II-4'] },
-      { room: 'Room 304', sections: ['II-6', 'II-8', 'II-14', 'II-15', 'II-17'] },
+      { room: 'Room 312', sections: ['II-6', 'II-8', 'II-14', 'II-15', 'II-17'] },
       { room: 'Room 305', sections: ['II-3', 'II-7', 'II-11', 'II-18'] },
     ],
   },
@@ -59,7 +59,7 @@ const DAY_ALLOCATIONS = {
     rooms: [
       { room: 'Room 301', sections: ['II-1', 'II-2', 'II-4'] },
       { room: 'Room 304', sections: ['II-5', 'II-9', 'II-10'] },
-      { room: 'Room 305', sections: ['II-8', 'II-14', 'II-15', 'II-17'] },
+      { room: 'Room 312', sections: ['II-8', 'II-14', 'II-15', 'II-17'] },
       { room: 'Room 306', sections: ['II-12', 'II-13', 'II-16'] },
     ],
   },
@@ -72,7 +72,7 @@ const DAY_ALLOCATIONS = {
     subtitle: 'II Year B.Tech • Sem-II',
     rooms: [
       { room: 'Room 301', sections: ['II-6', 'II-12', 'II-13', 'II-16'] },
-      { room: 'Room 304', sections: ['II-5', 'II-9', 'II-10'] },
+      { room: 'Room 312', sections: ['II-5', 'II-9', 'II-10'] },
       { room: 'Room 305', sections: ['II-3', 'II-7', 'II-11', 'II-18'] },
     ],
   },

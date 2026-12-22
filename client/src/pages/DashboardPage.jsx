@@ -1,31 +1,46 @@
 import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
   BarChart3,
   Calendar,
   CalendarClock,
-  Download,
   FileSpreadsheet,
   FileText,
   Layers,
   Loader2,
+  Lock,
   RefreshCw,
   UserPlus,
 } from 'lucide-react';
 import Navbar from '../components/Navbar';
-import Modal from '../components/Modal';
+import DayAccessWarningModal from '../components/DayAccessWarningModal';
 import StudentFormModal from '../components/StudentFormModal';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { DAY_THEMES, formatDisplayDate, getTodayDateString } from '../utils/dateUtils';
+import {
+  DAY_THEMES,
+  formatDDMMYYYY,
+  formatDisplayDate,
+  getDateWeekdayInfo,
+  getDayAccessWarningMessage,
+  getISTWeekdayInfo,
+  getMostRecentDateForDay,
+  getTodayDateString,
+} from '../utils/dateUtils';
 import { exportReportToExcel, exportReportToPDF } from '../utils/exportUtils';
 
 export default function DashboardPage() {
   const { user } = useAuth();
   const { showToast } = useToast();
+  const navigate = useNavigate();
   const today = getTodayDateString();
+  const [istInfo, setIstInfo] = useState(() => getISTWeekdayInfo());
+  const [selectedDate, setSelectedDate] = useState(() => getTodayDateString());
+  const [blockedDay, setBlockedDay] = useState(null);
+
+  const selectedDateInfo = getDateWeekdayInfo(selectedDate) || istInfo;
 
   const [days, setDays] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -38,15 +53,8 @@ export default function DashboardPage() {
   // Inline Date-Range Report bar state
   const [startDate, setStartDate] = useState(today);
   const [endDate, setEndDate] = useState(today);
-  const [dayFilter, setDayFilter] = useState('all');
-  const [exportingType, setExportingType] = useState('');
-
-  // Batch-Wise Attendance Report modal state
-  const [batchModalOpen, setBatchModalOpen] = useState(false);
-  const [batchStartDate, setBatchStartDate] = useState(today);
-  const [batchEndDate, setBatchEndDate] = useState(today);
   const [batchFilter, setBatchFilter] = useState('all');
-  const [batchExporting, setBatchExporting] = useState('');
+  const [exportingType, setExportingType] = useState('');
 
   const fetchDays = async () => {
     setLoading(true);
@@ -54,6 +62,9 @@ export default function DashboardPage() {
     try {
       const res = await api.get('/days');
       setDays(res.data.days || []);
+      if (res.data.todayIST) {
+        setIstInfo(res.data.todayIST);
+      }
     } catch (err) {
       const msg = err.response?.data?.message || 'Failed to load day schedules.';
       setError(msg);
@@ -143,112 +154,106 @@ export default function DashboardPage() {
     <div className="min-h-screen flex flex-col">
       <Navbar />
 
-      <main className="mx-auto w-full max-w-7xl flex-1 px-3.5 py-6 sm:px-6 lg:px-8 space-y-6">
+      <main className="mx-auto w-full max-w-7xl flex-1 px-3 py-4 sm:px-6 sm:py-6 lg:px-8 space-y-4 sm:space-y-6">
         {/* Welcome & Action Bar */}
-        <section className="club-card p-5 sm:p-7">
+        <section className="club-card p-4 sm:p-7">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-            <div>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-1 text-xs font-bold text-[#1D4ED8]">
-                <CalendarClock className="h-3.5 w-3.5" />
+            <div className="min-w-0">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-1 text-[11px] sm:text-xs font-bold text-[#1D4ED8]">
+                <CalendarClock className="h-3.5 w-3.5 shrink-0" />
                 {formatDisplayDate(today)} • II Year B.Tech (Sem-II)
               </span>
-              <h1 className="mt-2.5 text-2xl font-extrabold tracking-tight text-[#1E293B] sm:text-3xl">
+              <h1 className="mt-2.5 text-xl font-extrabold tracking-tight text-[#1E293B] sm:text-3xl leading-tight">
                 Attendance Dashboard — {user?.name || 'Coordinator'}
               </h1>
-              <p className="mt-1 text-sm text-[#64748B]">
+              <p className="mt-1 text-xs sm:text-sm text-[#64748B]">
                 Select a scheduled day below to mark attendance, add a new student, or export 4-column reports.
               </p>
             </div>
 
-            <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2.5">
+            {/* Side-by-side on desktop/laptop AND compact 2-col thumb-friendly grid on mobile */}
+            <div className="grid grid-cols-2 gap-2.5 sm:flex sm:flex-row sm:flex-nowrap sm:items-center sm:shrink-0">
               <button
                 type="button"
                 onClick={() => setAddStudentOpen(true)}
-                className="btn-primary min-h-[44px] text-xs sm:text-sm"
+                className="btn-primary min-h-[44px] px-3.5 sm:px-5 text-xs sm:text-sm whitespace-nowrap"
               >
-                <UserPlus className="h-4 w-4" />
-                + Add Student
+                <UserPlus className="h-4 w-4 shrink-0" />
+                <span>Add Student</span>
               </button>
               <Link
                 to="/attendance-overview"
-                className="btn-secondary min-h-[44px] text-xs sm:text-sm"
+                className="btn-secondary min-h-[44px] px-3.5 sm:px-4 text-xs sm:text-sm whitespace-nowrap"
               >
-                <BarChart3 className="h-4 w-4 text-[#2563EB]" />
-                Attendance Overview / Reports
+                <BarChart3 className="h-4 w-4 text-[#2563EB] shrink-0" />
+                <span className="sm:hidden">Reports</span>
+                <span className="hidden sm:inline">Attendance Overview / Reports</span>
               </Link>
-              <button
-                type="button"
-                onClick={() => setBatchModalOpen(true)}
-                className="btn-indigo min-h-[44px] text-xs sm:text-sm"
-              >
-                <Download className="h-4 w-4" />
-                Batch-Wise Attendance Report
-              </button>
             </div>
           </div>
 
           {/* Inline Date-Range Report Bar */}
-          <div className="mt-6 rounded-2xl border border-[#E0ECFF] bg-[#F4F8FF] p-4">
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-12 lg:items-end">
-              <div className="lg:col-span-3">
+          <div className="mt-4 sm:mt-6 rounded-2xl border border-[#E0ECFF] bg-[#F4F8FF] p-3.5 sm:p-4">
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-12 lg:items-end">
+              <div className="col-span-1 lg:col-span-2">
                 <label
                   htmlFor="dash-start-date"
-                  className="mb-1 block text-xs font-bold uppercase tracking-wide text-[#64748B]"
+                  className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[#64748B]"
                 >
                   Start Date
                 </label>
                 <div className="relative">
-                  <Calendar className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#2563EB]" />
+                  <Calendar className="pointer-events-none absolute left-2.5 sm:left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#2563EB]" />
                   <input
                     id="dash-start-date"
                     type="date"
                     value={startDate}
                     onChange={(e) => setStartDate(e.target.value)}
-                    className="input-light bg-white pl-9 font-semibold min-h-[44px]"
+                    className="input-light bg-white pl-8 sm:pl-9 pr-2 text-xs sm:text-sm font-semibold min-h-[44px]"
                   />
                 </div>
               </div>
 
-              <div className="lg:col-span-3">
+              <div className="col-span-1 lg:col-span-2">
                 <label
                   htmlFor="dash-end-date"
-                  className="mb-1 block text-xs font-bold uppercase tracking-wide text-[#64748B]"
+                  className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[#64748B]"
                 >
                   End Date
                 </label>
                 <div className="relative">
-                  <Calendar className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#2563EB]" />
+                  <Calendar className="pointer-events-none absolute left-2.5 sm:left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#2563EB]" />
                   <input
                     id="dash-end-date"
                     type="date"
                     value={endDate}
                     onChange={(e) => setEndDate(e.target.value)}
-                    className="input-light bg-white pl-9 font-semibold min-h-[44px]"
+                    className="input-light bg-white pl-8 sm:pl-9 pr-2 text-xs sm:text-sm font-semibold min-h-[44px]"
                   />
                 </div>
               </div>
 
-              <div className="lg:col-span-2">
+              <div className="col-span-2 lg:col-span-2">
                 <label
-                  htmlFor="dash-day-filter"
-                  className="mb-1 block text-xs font-bold uppercase tracking-wide text-[#64748B]"
+                  htmlFor="dash-batch-filter"
+                  className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-[#64748B]"
                 >
-                  Day Filter
+                  Batch Filter
                 </label>
                 <select
-                  id="dash-day-filter"
-                  value={dayFilter}
-                  onChange={(e) => setDayFilter(e.target.value)}
-                  className="input-light bg-white font-semibold min-h-[44px]"
+                  id="dash-batch-filter"
+                  value={batchFilter}
+                  onChange={(e) => setBatchFilter(e.target.value)}
+                  className="input-light bg-white text-xs sm:text-sm font-semibold min-h-[44px]"
                 >
-                  <option value="all">All Days</option>
-                  <option value="monday">Monday</option>
-                  <option value="thursday">Thursday</option>
-                  <option value="saturday">Saturday</option>
+                  <option value="all">All Batches</option>
+                  <option value="1">Batch 1</option>
+                  <option value="2">Batch 2</option>
+                  <option value="3">Batch 3</option>
                 </select>
               </div>
 
-              <div className="lg:col-span-4 flex flex-col sm:flex-row gap-2">
+              <div className="col-span-2 lg:col-span-6 grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   disabled={Boolean(exportingType)}
@@ -256,20 +261,21 @@ export default function DashboardPage() {
                     runDirectExport({
                       targetStart: startDate,
                       targetEnd: endDate,
-                      targetDay: dayFilter,
-                      targetBatch: 'all',
+                      targetDay: 'all',
+                      targetBatch: batchFilter,
                       format: 'excel',
                       setBusy: setExportingType,
                     })
                   }
-                  className="btn-mint flex-1 min-h-[44px] px-3 text-xs sm:text-sm"
+                  className="btn-mint min-h-[44px] px-2.5 sm:px-4 text-xs sm:text-sm whitespace-nowrap"
                 >
                   {exportingType === 'excel' ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <Loader2 className="h-4 w-4 animate-spin shrink-0" />
                   ) : (
-                    <FileSpreadsheet className="h-4 w-4" />
+                    <FileSpreadsheet className="h-4 w-4 shrink-0" />
                   )}
-                  Download Excel (.xlsx)
+                  <span className="sm:hidden">Excel (.xlsx)</span>
+                  <span className="hidden sm:inline">Download Excel (.xlsx)</span>
                 </button>
 
                 <button
@@ -279,46 +285,114 @@ export default function DashboardPage() {
                     runDirectExport({
                       targetStart: startDate,
                       targetEnd: endDate,
-                      targetDay: dayFilter,
-                      targetBatch: 'all',
+                      targetDay: 'all',
+                      targetBatch: batchFilter,
                       format: 'pdf',
                       setBusy: setExportingType,
                     })
                   }
-                  className="btn-secondary flex-1 min-h-[44px] px-3 text-xs sm:text-sm"
+                  className="btn-secondary min-h-[44px] px-2.5 sm:px-4 text-xs sm:text-sm whitespace-nowrap"
                 >
                   {exportingType === 'pdf' ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <Loader2 className="h-4 w-4 animate-spin shrink-0" />
                   ) : (
-                    <FileText className="h-4 w-4 text-[#2563EB]" />
+                    <FileText className="h-4 w-4 text-[#2563EB] shrink-0" />
                   )}
-                  Download PDF (.pdf)
+                  <span className="sm:hidden">PDF (.pdf)</span>
+                  <span className="hidden sm:inline">Download PDF (.pdf)</span>
                 </button>
               </div>
             </div>
           </div>
         </section>
 
-        {/* Scheduled Days Heading */}
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-extrabold text-[#1E293B] sm:text-xl">
-              Scheduled Coding Club Days
-            </h2>
-            <p className="text-sm text-[#64748B]">
-              03:00 PM – 03:45 PM • Click any Day card to open its attendance sheet.
-            </p>
+        {/* Scheduled Days Heading & Attendance Date Selector */}
+        <section className="club-card p-4 sm:p-5 space-y-3.5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="text-base font-extrabold text-[#1E293B] sm:text-xl">
+                Scheduled Coding Club Days
+              </h2>
+              <p className="mt-0.5 text-xs sm:text-sm text-[#64748B]">
+                Select an Attendance Date — only the matching weekday dashboard opens.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={fetchDays}
+              className="btn-secondary min-h-[40px] text-xs sm:text-sm px-3 py-2 shrink-0"
+              disabled={loading}
+              aria-label="Refresh schedules"
+            >
+              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">Refresh</span>
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={fetchDays}
-            className="btn-secondary min-h-[40px] text-xs sm:text-sm px-3.5 py-2"
-            disabled={loading}
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
-        </div>
+
+          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between border-t border-[#E0ECFF] pt-3.5">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
+              <label
+                htmlFor="dash-attendance-date"
+                className="text-[11px] sm:text-xs font-bold uppercase tracking-wide text-[#1D4ED8]"
+              >
+                Attendance Date
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative flex-1 sm:flex-none min-w-[160px]">
+                  <Calendar className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#2563EB]" />
+                  <input
+                    id="dash-attendance-date"
+                    type="date"
+                    value={selectedDate}
+                    onChange={(e) => {
+                      const nextDate = e.target.value;
+                      if (nextDate) setSelectedDate(nextDate);
+                    }}
+                    className="input-light bg-white pl-9 pr-3 text-xs sm:text-sm font-semibold min-h-[42px] w-full sm:w-auto"
+                  />
+                </div>
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold whitespace-nowrap ${
+                    selectedDateInfo.isScheduledDay
+                      ? 'border-[#6EE7B7] bg-[#D1FAE5] text-[#065F46]'
+                      : 'border-[#FCD34D] bg-[#FFFBEB] text-[#92400E]'
+                  }`}
+                >
+                  {selectedDateInfo.dayLabel}, {formatDDMMYYYY(selectedDateInfo.date)}
+                  {!selectedDateInfo.isScheduledDay && ' (No session)'}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-bold uppercase tracking-wide text-[#64748B] mr-1">
+                Quick Pick:
+              </span>
+              {[
+                { key: 'monday', label: 'Mon' },
+                { key: 'thursday', label: 'Thu' },
+                { key: 'saturday', label: 'Sat' },
+              ].map((item) => {
+                const recent = getMostRecentDateForDay(item.key, istInfo.date);
+                const active = selectedDate === recent;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => setSelectedDate(recent)}
+                    className={`min-h-[34px] rounded-full border px-3 py-1 text-xs font-bold transition ${
+                      active
+                        ? 'border-[#2563EB] bg-[#2563EB] text-white shadow-sm'
+                        : 'border-[#DBEAFE] bg-[#F8FBFF] text-[#1D4ED8] hover:bg-[#EFF6FF]'
+                    }`}
+                  >
+                    {item.label} ({formatDisplayDate(recent).replace(/\s\d{4}$/, '')})
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </section>
 
         {/* 3 Clean Day Cards (1 col on mobile, 3 cols on desktop) */}
         {loading ? (
@@ -343,23 +417,51 @@ export default function DashboardPage() {
           <div className="grid gap-6 grid-cols-1 lg:grid-cols-3">
             {days.map((d) => {
               const theme = DAY_THEMES[d.dayKey] || DAY_THEMES.monday;
+              const isMatchingDay = selectedDateInfo.dayKey === d.dayKey;
+              const targetUrl = `/day/${d.dayKey}?date=${encodeURIComponent(selectedDateInfo.date)}`;
+
+              const handleCardClick = (e) => {
+                if (!isMatchingDay) {
+                  e.preventDefault();
+                  setBlockedDay({
+                    dayKey: d.dayKey,
+                    dayLabel: d.dayLabel,
+                    message: getDayAccessWarningMessage(d.dayKey, selectedDateInfo),
+                  });
+                }
+              };
 
               return (
                 <Link
                   key={d.dayKey}
-                  to={`/day/${d.dayKey}`}
-                  className="group club-card overflow-hidden flex flex-col transition-all duration-200 hover:-translate-y-1 hover:shadow-hover focus:outline-none focus:ring-4 focus:ring-[#DBEAFE]"
+                  to={targetUrl}
+                  onClick={handleCardClick}
+                  className={`group club-card overflow-hidden flex flex-col transition-all duration-200 hover:-translate-y-1 hover:shadow-hover focus:outline-none focus:ring-4 focus:ring-[#DBEAFE] ${
+                    isMatchingDay ? 'ring-2 ring-[#2563EB]/40' : 'opacity-95'
+                  }`}
                 >
                   {/* Clean Header */}
                   <div className={`${theme.headerBg} border-b border-[#E0ECFF] p-6`}>
                     <div className="flex items-start justify-between gap-3">
                       <div>
-                        <span
-                          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${theme.badgeBg}`}
-                        >
-                          <span className={`h-2 w-2 rounded-full ${theme.dotColor}`} />
-                          {d.batchLabel}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${theme.badgeBg}`}
+                          >
+                            <span className={`h-2 w-2 rounded-full ${theme.dotColor}`} />
+                            {d.batchLabel}
+                          </span>
+                          {isMatchingDay ? (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-[#6EE7B7] bg-[#D1FAE5] px-2.5 py-1 text-[11px] font-bold text-[#065F46]">
+                              Selected ({formatDDMMYYYY(selectedDateInfo.date)})
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-bold text-[#64748B]">
+                              <Lock className="h-3 w-3" />
+                              {d.dayLabel} Dates Only
+                            </span>
+                          )}
+                        </div>
                         <h3 className="mt-3 text-2xl font-extrabold text-[#1E293B]">
                           {d.dayLabel}
                         </h3>
@@ -380,14 +482,14 @@ export default function DashboardPage() {
                     </div>
                   </div>
 
-                  {/* Batches & Sections Only (no Present/Absent summary buttons) */}
+                  {/* Batches, Sections & Room Allocations */}
                   <div className="flex flex-1 flex-col p-6">
                     <p className="mb-3 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#64748B]">
                       <Layers className="h-3.5 w-3.5" />
                       Assigned Batches &amp; Sections
                     </p>
 
-                    <div className="space-y-3 mb-6 flex-1">
+                    <div className="space-y-3 mb-4 flex-1">
                       {(d.batches || []).map((b) => (
                         <div
                           key={b.batchId}
@@ -413,11 +515,36 @@ export default function DashboardPage() {
                           </div>
                         </div>
                       ))}
+
+                      {Array.isArray(d.rooms) && d.rooms.length > 0 && (
+                        <div className="rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 space-y-1">
+                          {d.rooms.map((r) => (
+                            <div key={r.room} className="flex items-center justify-between gap-2 text-[11px]">
+                              <span className="font-bold text-[#1E293B] shrink-0">{r.room}</span>
+                              <span className="text-[#64748B] truncate">{r.sections.join(', ')}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
-                    <div className="flex min-h-[44px] items-center justify-between rounded-xl border border-[#DBEAFE] bg-[#EFF6FF] px-4 py-3 text-sm font-bold text-[#1D4ED8] transition group-hover:bg-gradient-to-r group-hover:from-[#3B82F6] group-hover:to-[#2563EB] group-hover:text-white group-hover:border-transparent">
-                      <span>Open {d.dayLabel} Attendance</span>
-                      <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
+                    <div
+                      className={`flex min-h-[44px] items-center justify-between rounded-xl border px-4 py-3 text-sm font-bold transition ${
+                        isMatchingDay
+                          ? 'border-[#DBEAFE] bg-[#EFF6FF] text-[#1D4ED8] group-hover:bg-gradient-to-r group-hover:from-[#3B82F6] group-hover:to-[#2563EB] group-hover:text-white group-hover:border-transparent'
+                          : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#64748B]'
+                      }`}
+                    >
+                      <span>
+                        {isMatchingDay
+                          ? `Open ${d.dayLabel} (${formatDDMMYYYY(selectedDateInfo.date)})`
+                          : `Pick a ${d.dayLabel} Date`}
+                      </span>
+                      {isMatchingDay ? (
+                        <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
+                      ) : (
+                        <Lock className="h-4 w-4" />
+                      )}
                     </div>
                   </div>
                 </Link>
@@ -427,6 +554,21 @@ export default function DashboardPage() {
         )}
       </main>
 
+      {/* Day-Wise Access Warning Modal */}
+      <DayAccessWarningModal
+        isOpen={Boolean(blockedDay)}
+        onClose={() => setBlockedDay(null)}
+        warningMessage={blockedDay?.message}
+        targetDayLabel={blockedDay?.dayLabel}
+        selectedDateInfo={selectedDateInfo}
+        onGoToCorrectDay={() => {
+          setBlockedDay(null);
+          if (selectedDateInfo.isScheduledDay) {
+            navigate(`/day/${selectedDateInfo.dayKey}?date=${encodeURIComponent(selectedDateInfo.date)}`);
+          }
+        }}
+      />
+
       {/* Add Student Modal (Dashboard ONLY) */}
       <StudentFormModal
         isOpen={addStudentOpen}
@@ -435,105 +577,6 @@ export default function DashboardPage() {
         onSubmit={handleAddStudent}
         submitting={addingStudent}
       />
-
-      {/* Batch-Wise Attendance Report Modal */}
-      <Modal
-        isOpen={batchModalOpen}
-        onClose={() => setBatchModalOpen(false)}
-        title="Batch-Wise Attendance Report"
-        subtitle="Select a date range and batch to download the 4-column report (Reg No, Name, Batch Name, Attendance Percentage %)."
-      >
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-[#64748B]">
-                Start Date
-              </label>
-              <input
-                type="date"
-                value={batchStartDate}
-                onChange={(e) => setBatchStartDate(e.target.value)}
-                className="input-light font-semibold min-h-[44px]"
-              />
-            </div>
-            <div>
-              <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-[#64748B]">
-                End Date
-              </label>
-              <input
-                type="date"
-                value={batchEndDate}
-                onChange={(e) => setBatchEndDate(e.target.value)}
-                className="input-light font-semibold min-h-[44px]"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-[#64748B]">
-              Select Batch
-            </label>
-            <select
-              value={batchFilter}
-              onChange={(e) => setBatchFilter(e.target.value)}
-              className="input-light font-semibold min-h-[44px]"
-            >
-              <option value="all">All Batches</option>
-              <option value="1">Batch 1</option>
-              <option value="2">Batch 2</option>
-              <option value="3">Batch 3</option>
-            </select>
-          </div>
-
-          <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
-            <button
-              type="button"
-              disabled={Boolean(batchExporting)}
-              onClick={() =>
-                runDirectExport({
-                  targetStart: batchStartDate,
-                  targetEnd: batchEndDate,
-                  targetDay: 'all',
-                  targetBatch: batchFilter,
-                  format: 'excel',
-                  setBusy: setBatchExporting,
-                })
-              }
-              className="btn-mint flex-1 min-h-[44px]"
-            >
-              {batchExporting === 'excel' ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <FileSpreadsheet className="h-4 w-4" />
-              )}
-              Download Excel (.xlsx)
-            </button>
-
-            <button
-              type="button"
-              disabled={Boolean(batchExporting)}
-              onClick={() =>
-                runDirectExport({
-                  targetStart: batchStartDate,
-                  targetEnd: batchEndDate,
-                  targetDay: 'all',
-                  targetBatch: batchFilter,
-                  format: 'pdf',
-                  setBusy: setBatchExporting,
-                })
-              }
-              className="btn-primary flex-1 min-h-[44px]"
-            >
-              {batchExporting === 'pdf' ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <FileText className="h-4 w-4" />
-              )}
-              Download PDF (.pdf)
-            </button>
-          </div>
-        </div>
-      </Modal>
     </div>
   );
 }
