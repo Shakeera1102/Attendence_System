@@ -572,7 +572,7 @@ router.post('/:target/sections/:section/confirm', authMiddleware, async (req, re
     const [existingDoc, sectionStudents] = await Promise.all([
       AttendanceRecord.findOne(filter).lean(),
       Student.find({ batchId: { $in: alloc.batchIds }, section })
-        .sort({ order: 1, regNo: 1 })
+        .sort({ regNo: 1 })
         .lean(),
     ]);
 
@@ -859,8 +859,19 @@ router.post('/:target', authMiddleware, async (req, res, next) => {
     const roomMap = scope.type === 'day' ? getRoomMapForDay(scope.dayKey) : new Map();
 
     const rosterStudents = await Student.find(rosterFilter)
-      .sort({ batchId: 1, order: 1, regNo: 1 })
+      .sort({ batchId: 1, regNo: 1 })
       .lean();
+    rosterStudents.sort((a, b) => {
+      if ((a.batchId || 0) !== (b.batchId || 0)) return (a.batchId || 0) - (b.batchId || 0);
+      const secCmp = String(a.section || '').localeCompare(String(b.section || ''), undefined, {
+        numeric: true,
+      });
+      if (secCmp !== 0) return secCmp;
+      return String(a.regNo || '').localeCompare(String(b.regNo || ''), undefined, {
+        numeric: true,
+        sensitivity: 'base',
+      });
+    });
 
     const rosterById = new Map(rosterStudents.map((st) => [st._id.toString(), st]));
     const merged = mergeRecordsByTimestamp(existingDoc?.records || [], rawRecords, {

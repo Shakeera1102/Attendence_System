@@ -77,10 +77,16 @@ router.get('/:day/students', authMiddleware, async (req, res, next) => {
     const sectionNames = sectionEntries.map((s) => s.section);
     const metaBySection = new Map(sectionEntries.map((s) => [s.section, s]));
 
-    // Query dynamically by batchId so newly added students in Batch 1/2/3 immediately appear on their scheduled days
+    // Sort strictly by Registration Number so newly added students always appear in sorted order
     const students = await Student.find({ batchId: { $in: alloc.batchIds } })
-      .sort({ batchId: 1, order: 1, regNo: 1 })
+      .sort({ batchId: 1, regNo: 1 })
       .lean();
+
+    const compareByRegNo = (a, b) =>
+      String(a.regNo || '').localeCompare(String(b.regNo || ''), undefined, {
+        numeric: true,
+        sensitivity: 'base',
+      });
 
     const buckets = new Map();
     for (const sec of sectionNames) {
@@ -107,7 +113,7 @@ router.get('/:day/students', authMiddleware, async (req, res, next) => {
 
     const orderedSections = Array.from(buckets.keys());
     const sections = orderedSections.map((secName) => {
-      const list = buckets.get(secName) || [];
+      const list = (buckets.get(secName) || []).sort(compareByRegNo);
       const secMeta = metaBySection.get(secName);
       const batchId = secMeta?.batchId || getBatchIdForSection(secName);
       return {

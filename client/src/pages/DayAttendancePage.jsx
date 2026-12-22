@@ -54,6 +54,15 @@ import {
 
 const VALID_DAY_KEYS = ['monday', 'thursday', 'saturday'];
 
+function sortStudentsByRegNo(list = []) {
+  return [...list].sort((a, b) =>
+    String(a.regNo || '').localeCompare(String(b.regNo || ''), undefined, {
+      numeric: true,
+      sensitivity: 'base',
+    })
+  );
+}
+
 export default function DayAttendancePage() {
   const { day: rawDay } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -128,6 +137,7 @@ export default function DayAttendancePage() {
   const highlightTimerRef = useRef(null);
   const sessionStatusRef = useRef('draft');
   const lockedSectionsRef = useRef(new Set());
+  const attendanceReqIdRef = useRef(0);
 
   const statusMap = useMemo(() => entriesToStatusMap(entriesMap), [entriesMap]);
 
@@ -398,7 +408,12 @@ export default function DayAttendancePage() {
     try {
       const res = await api.get(`/days/${dayKey}/students`);
       setDayInfo(res.data.day);
-      setSections(res.data.sections || []);
+      setSections(
+        (res.data.sections || []).map((sec) => ({
+          ...sec,
+          students: sortStudentsByRegNo(sec.students || []),
+        }))
+      );
       if (res.data.todayIST) {
         setIstInfo(res.data.todayIST);
       }
@@ -416,27 +431,47 @@ export default function DayAttendancePage() {
     async (targetDate) => {
       if (!VALID_DAY_KEYS.includes(dayKey)) return;
 
-      // Step 1: instant local recovery before network call completes
+      // Cancel any pending debounced draft sync from the previous date
+      if (syncTimerRef.current) {
+        clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
+
+      const reqId = ++attendanceReqIdRef.current;
+
+      // Step 1: instant local recovery for THIS exact (dayKey, targetDate) only;
+      // reset state immediately when no local draft exists so previous date's marks never leak.
       const localDraft = loadLocalDraft(dayKey, targetDate);
       if (localDraft) {
         setEntriesMap(localDraft.entries);
         entriesRef.current = localDraft.entries;
-        if (localDraft.topic) {
-          setTopic(localDraft.topic);
-          topicRef.current = localDraft.topic;
-        }
+        setTopic(localDraft.topic || '');
+        topicRef.current = localDraft.topic || '';
         const unsynced = countUnsynced(localDraft.entries);
         setPendingSyncCount(unsynced);
-        if (unsynced > 0) {
-          setSyncState(navigator.onLine ? 'saving' : 'offline');
-        }
+        setSyncState(unsynced > 0 ? (navigator.onLine ? 'saving' : 'offline') : 'idle');
+      } else {
+        setEntriesMap({});
+        entriesRef.current = {};
+        setTopic('');
+        topicRef.current = '';
+        setPendingSyncCount(0);
+        setSyncState('idle');
       }
+      setSectionConfirmations([]);
+      setSessionStatus('draft');
+      sessionStatusRef.current = 'draft';
+      setSubmittedAt(null);
+      setSubmitError('');
 
       setLoadingAttendance(true);
       try {
         const res = await api.get(`/attendance/${dayKey}`, {
           params: { date: targetDate },
         });
+        // Ignore stale responses if the user switched dates/days while this request was in flight
+        if (attendanceReqIdRef.current !== reqId) return;
+
         const data = res.data;
         if (data.todayIST) {
           setIstInfo(data.todayIST);
@@ -470,27 +505,28 @@ export default function DayAttendancePage() {
           setEntriesMap(submittedEntries);
           entriesRef.current = submittedEntries;
           setTopic(data.topic || '');
+          topicRef.current = data.topic || '';
           setPendingSyncCount(0);
           setSyncState('saved');
           clearLocalDraft(dayKey, targetDate);
         } else {
           const { merged, pendingToSync } = mergeDraftEntries(
             data.records || [],
-            localDraft?.entries || entriesRef.current || {},
+            localDraft?.entries || {},
             lockedSet
           );
           setEntriesMap(merged);
           entriesRef.current = merged;
 
           // Keep whichever topic is populated
-          if (localDraft?.topic && !data.topic) {
-            setTopic(localDraft.topic);
-          } else {
-            setTopic(data.topic || localDraft?.topic || '');
-          }
+          const nextTopic = localDraft?.topic && !data.topic
+            ? localDraft.topic
+            : data.topic || localDraft?.topic || '';
+          setTopic(nextTopic);
+          topicRef.current = nextTopic;
 
           saveLocalDraft(dayKey, targetDate, {
-            topic: data.topic || localDraft?.topic || '',
+            topic: nextTopic,
             entries: merged,
             updatedAt: Date.now(),
           });
@@ -505,6 +541,7 @@ export default function DayAttendancePage() {
         }
         setSubmitError('');
       } catch (err) {
+        if (attendanceReqIdRef.current !== reqId) return;
         if (!err.response) {
           setIsOnline(false);
           setSyncState('offline');
@@ -512,7 +549,9 @@ export default function DayAttendancePage() {
           showToast(err.response?.data?.message || 'Failed to load saved attendance.', 'error');
         }
       } finally {
-        setLoadingAttendance(false);
+        if (attendanceReqIdRef.current === reqId) {
+          setLoadingAttendance(false);
+        }
       }
     },
     [dayKey, scheduleDraftSync, showToast]
@@ -565,14 +604,19 @@ export default function DayAttendancePage() {
         else unmarked += 1;
       }
       const confirmInfo = confirmedSectionMap[sec.section];
+      const serverConfirmed = confirmInfo?.status === 'confirmed';
+      const needsReconfirm =
+        sessionStatus !== 'submitted' && serverConfirmed && unmarked > 0;
       const isConfirmed =
-        sessionStatus === 'submitted' || confirmInfo?.status === 'confirmed';
+        sessionStatus === 'submitted' || (serverConfirmed && unmarked === 0);
       map[sec.section] = {
         total: sec.students.length,
         present,
         absent,
         unmarked,
         isConfirmed,
+        serverConfirmed,
+        needsReconfirm,
         confirmInfo,
       };
     }
@@ -1079,7 +1123,7 @@ export default function DayAttendancePage() {
       setSections((prev) =>
         prev.map((sec) => {
           if (sec.section !== created.section) return sec;
-          const nextStudents = [...sec.students, created];
+          const nextStudents = sortStudentsByRegNo([...sec.students, created]);
           return { ...sec, count: nextStudents.length, students: nextStudents };
         })
       );
@@ -1119,8 +1163,10 @@ export default function DayAttendancePage() {
         prev.map((sec) => {
           const exists = sec.students.some((st) => st._id === updated._id);
           if (!exists) return sec;
-          const nextStudents = sec.students.map((st) =>
-            st._id === updated._id ? { ...st, ...updated } : st
+          const nextStudents = sortStudentsByRegNo(
+            sec.students.map((st) =>
+              st._id === updated._id ? { ...st, ...updated } : st
+            )
           );
           return { ...sec, students: nextStudents };
         })
@@ -1356,6 +1402,10 @@ export default function DayAttendancePage() {
                         }
                         if (nextDate === sessionDate) return;
                         if (sessionStatusRef.current === 'draft' && countUnsynced(entriesRef.current) > 0) {
+                          if (syncTimerRef.current) {
+                            clearTimeout(syncTimerRef.current);
+                            syncTimerRef.current = null;
+                          }
                           await flushDraftSync({ silent: true });
                         }
                         setSearchParams({ date: nextDate });
@@ -1812,7 +1862,7 @@ export default function DayAttendancePage() {
                 unmarked: sec.students.length,
                 isConfirmed: false,
               };
-              const isLocked = secInfo.isConfirmed || isSessionSubmitted;
+              const isLocked = secInfo.serverConfirmed || isSessionSubmitted;
 
               return (
                 <section key={sec.section} className="club-card overflow-hidden">
@@ -2110,6 +2160,13 @@ export default function DayAttendancePage() {
                           <CheckCircle2 className="h-4 w-4" />
                           Section {sec.section} Confirmed ({secInfo.present} Present, {secInfo.absent} Absent)
                         </span>
+                      ) : secInfo.needsReconfirm ? (
+                        <span className="inline-flex items-center gap-1.5 text-[#92400E] font-bold">
+                          <AlertTriangle className="h-4 w-4" />
+                          {secInfo.unmarked} newly added{' '}
+                          {secInfo.unmarked === 1 ? 'student is' : 'students are'} unmarked —
+                          click Edit / Reopen Section to mark and re-confirm.
+                        </span>
                       ) : secInfo.unmarked > 0 ? (
                         <span className="inline-flex items-center gap-1.5 text-[#92400E] font-bold">
                           <AlertTriangle className="h-4 w-4" />
@@ -2126,7 +2183,7 @@ export default function DayAttendancePage() {
                     </div>
 
                     {!isSessionSubmitted && (
-                      secInfo.isConfirmed ? (
+                      secInfo.isConfirmed || secInfo.needsReconfirm ? (
                         <button
                           type="button"
                           onClick={() => handleRequestSectionReopen(sec)}

@@ -143,12 +143,18 @@ router.get('/:batchId/students', authMiddleware, async (req, res, next) => {
 
     const [batch, students] = await Promise.all([
       Batch.findOne({ batchId }).lean(),
-      Student.find({ batchId }).sort({ order: 1, regNo: 1 }).lean(),
+      Student.find({ batchId }).sort({ regNo: 1 }).lean(),
     ]);
 
     if (!batch) {
       return res.status(404).json({ message: `Batch ${batchId} not found. Run seed script first.` });
     }
+
+    const compareByRegNo = (a, b) =>
+      String(a.regNo || '').localeCompare(String(b.regNo || ''), undefined, {
+        numeric: true,
+        sensitivity: 'base',
+      });
 
     const sectionBuckets = new Map();
     for (const sec of batch.sections) {
@@ -170,11 +176,14 @@ router.get('/:batchId/students', authMiddleware, async (req, res, next) => {
     }
 
     const orderedSectionNames = sortSections(Array.from(sectionBuckets.keys()), batch.sections);
-    const sections = orderedSectionNames.map((name) => ({
-      section: name,
-      count: sectionBuckets.get(name).length,
-      students: sectionBuckets.get(name),
-    }));
+    const sections = orderedSectionNames.map((name) => {
+      const list = (sectionBuckets.get(name) || []).sort(compareByRegNo);
+      return {
+        section: name,
+        count: list.length,
+        students: list,
+      };
+    });
 
     return res.json({
       batch: {
