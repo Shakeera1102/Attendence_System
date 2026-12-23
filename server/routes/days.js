@@ -14,49 +14,91 @@ const { getISTWeekdayInfo } = require('../utils/timezone');
 
 const router = express.Router();
 
+async function buildScheduleSummary() {
+  const [batchCountsAgg, sectionCountsAgg] = await Promise.all([
+    Student.aggregate([{ $group: { _id: '$batchId', count: { $sum: 1 } } }]),
+    Student.aggregate([{ $group: { _id: '$section', count: { $sum: 1 } } }]),
+  ]);
+
+  const batchCountMap = new Map(batchCountsAgg.map((b) => [b._id, b.count]));
+  const sectionCountMap = new Map(sectionCountsAgg.map((s) => [s._id, s.count]));
+
+  const batches = [1, 2, 3].map((bId) => ({
+    batchId: bId,
+    batchName: BATCH_NAMES[bId],
+    sections: BATCH_SECTIONS[bId] || [],
+    studentCount: batchCountMap.get(bId) || 0,
+  }));
+
+  const totalStudents = batches.reduce((sum, b) => sum + b.studentCount, 0);
+  const totalSections = new Set(batches.flatMap((b) => b.sections)).size;
+
+  const days = ['monday', 'thursday', 'saturday'].map((key) => {
+    const alloc = DAY_ALLOCATIONS[key];
+    const dayBatches = alloc.batchIds.map((bId) => ({
+      batchId: bId,
+      batchName: BATCH_NAMES[bId],
+      sections: BATCH_SECTIONS[bId] || [],
+      studentCount: batchCountMap.get(bId) || 0,
+    }));
+
+    const dayTotal = dayBatches.reduce((sum, b) => sum + b.studentCount, 0);
+    const allSections = dayBatches.flatMap((b) => b.sections);
+
+    const sectionCounts = {};
+    for (const sec of allSections) {
+      sectionCounts[sec] = sectionCountMap.get(sec) || 0;
+    }
+
+    return {
+      dayKey: alloc.dayKey,
+      dayLabel: alloc.dayLabel,
+      batchIds: alloc.batchIds,
+      batchLabel: alloc.batchLabel,
+      time: alloc.time,
+      subtitle: alloc.subtitle,
+      batches: dayBatches,
+      rooms: alloc.rooms,
+      sections: allSections,
+      sectionCounts,
+      totalStudents: dayTotal,
+    };
+  });
+
+  return { totalStudents, totalSections, batches, days };
+}
+
+// GET /api/days/public-summary — aggregate live counts only (no student PII) for Home page
+router.get('/public-summary', async (req, res, next) => {
+  try {
+    const summary = await buildScheduleSummary();
+    return res.json({
+      totalStudents: summary.totalStudents,
+      totalSections: summary.totalSections,
+      batches: summary.batches,
+      days: summary.days.map((d) => ({
+        dayKey: d.dayKey,
+        dayLabel: d.dayLabel,
+        batchLabel: d.batchLabel,
+        time: d.time,
+        totalStudents: d.totalStudents,
+        batches: d.batches.map((b) => ({
+          batchId: b.batchId,
+          batchName: b.batchName,
+          sections: b.sections,
+          studentCount: b.studentCount,
+        })),
+      })),
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
 // GET /api/days — strict Day-to-Batch mapping with live MongoDB Atlas counts
 router.get('/', authMiddleware, async (req, res, next) => {
   try {
-    const [batchCountsAgg, sectionCountsAgg] = await Promise.all([
-      Student.aggregate([{ $group: { _id: '$batchId', count: { $sum: 1 } } }]),
-      Student.aggregate([{ $group: { _id: '$section', count: { $sum: 1 } } }]),
-    ]);
-
-    const batchCountMap = new Map(batchCountsAgg.map((b) => [b._id, b.count]));
-    const sectionCountMap = new Map(sectionCountsAgg.map((s) => [s._id, s.count]));
-
-    const days = ['monday', 'thursday', 'saturday'].map((key) => {
-      const alloc = DAY_ALLOCATIONS[key];
-      const batches = alloc.batchIds.map((bId) => ({
-        batchId: bId,
-        batchName: BATCH_NAMES[bId],
-        sections: BATCH_SECTIONS[bId] || [],
-        studentCount: batchCountMap.get(bId) || 0,
-      }));
-
-      const totalStudents = batches.reduce((sum, b) => sum + b.studentCount, 0);
-      const allSections = batches.flatMap((b) => b.sections);
-
-      const sectionCounts = {};
-      for (const sec of allSections) {
-        sectionCounts[sec] = sectionCountMap.get(sec) || 0;
-      }
-
-      return {
-        dayKey: alloc.dayKey,
-        dayLabel: alloc.dayLabel,
-        batchIds: alloc.batchIds,
-        batchLabel: alloc.batchLabel,
-        time: alloc.time,
-        subtitle: alloc.subtitle,
-        batches,
-        rooms: alloc.rooms,
-        sections: allSections,
-        sectionCounts,
-        totalStudents,
-      };
-    });
-
+    const { days } = await buildScheduleSummary();
     return res.json({ days, todayIST: getISTWeekdayInfo() });
   } catch (err) {
     return next(err);

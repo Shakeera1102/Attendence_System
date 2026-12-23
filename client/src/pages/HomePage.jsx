@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
@@ -7,6 +8,7 @@ import {
   FileSpreadsheet,
   FileText,
   Layers,
+  Loader2,
   Phone,
   ShieldCheck,
   Smartphone,
@@ -16,45 +18,22 @@ import {
 } from 'lucide-react';
 import Navbar from '../components/Navbar';
 import { useAuth } from '../context/AuthContext';
+import api from '../services/api';
 
-const SCHEDULE_CARDS = [
-  {
-    day: 'Monday',
-    batches: 'Batch 1 + Batch 2',
-    total: 245,
-    time: '03:00 PM – 03:45 PM',
+const DAY_STYLES = {
+  monday: {
     accent: 'from-[#EFF6FF] to-white border-[#BFDBFE]',
     pill: 'bg-[#DBEAFE] text-[#1D4ED8] border-[#BFDBFE]',
-    groups: [
-      { name: 'Batch 1', count: 160, sections: 'II-1, II-2, II-4, II-8, II-14, II-15, II-17' },
-      { name: 'Batch 2', count: 85, sections: 'II-3, II-6, II-7, II-11, II-18' },
-    ],
   },
-  {
-    day: 'Thursday',
-    batches: 'Batch 1 + Batch 3',
-    total: 323,
-    time: '03:00 PM – 03:45 PM',
+  thursday: {
     accent: 'from-[#E0E7FF]/75 to-white border-[#C7D2FE]',
     pill: 'bg-[#E0E7FF] text-[#3730A3] border-[#C7D2FE]',
-    groups: [
-      { name: 'Batch 1', count: 160, sections: 'II-1, II-2, II-4, II-8, II-14, II-15, II-17' },
-      { name: 'Batch 3', count: 163, sections: 'II-5, II-9, II-10, II-12, II-13, II-16' },
-    ],
   },
-  {
-    day: 'Saturday',
-    batches: 'Batch 2 + Batch 3',
-    total: 248,
-    time: '03:00 PM – 03:45 PM',
+  saturday: {
     accent: 'from-[#E0F2FE]/80 to-white border-[#BAE6FD]',
     pill: 'bg-[#E0F2FE] text-[#0369A1] border-[#BAE6FD]',
-    groups: [
-      { name: 'Batch 2', count: 85, sections: 'II-3, II-6, II-7, II-11, II-18' },
-      { name: 'Batch 3', count: 163, sections: 'II-5, II-9, II-10, II-12, II-13, II-16' },
-    ],
   },
-];
+};
 
 const CAPABILITIES = [
   {
@@ -85,6 +64,59 @@ const CAPABILITIES = [
 
 export default function HomePage() {
   const { isAuthenticated } = useAuth();
+  const [summary, setSummary] = useState(null);
+  const [loadingSummary, setLoadingSummary] = useState(true);
+  const [summaryError, setSummaryError] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+
+    async function loadLiveSummary() {
+      setLoadingSummary(true);
+      setSummaryError(false);
+      try {
+        const res = await api.get('/days/public-summary');
+        if (active) {
+          setSummary(res.data);
+        }
+      } catch {
+        if (active) {
+          setSummaryError(true);
+        }
+      } finally {
+        if (active) {
+          setLoadingSummary(false);
+        }
+      }
+    }
+
+    loadLiveSummary();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const scheduleCards = (summary?.days || []).map((d) => ({
+    dayKey: d.dayKey,
+    day: d.dayLabel,
+    batches: d.batchLabel,
+    total: d.totalStudents,
+    time: d.time,
+    accent: DAY_STYLES[d.dayKey]?.accent || DAY_STYLES.monday.accent,
+    pill: DAY_STYLES[d.dayKey]?.pill || DAY_STYLES.monday.pill,
+    groups: (d.batches || []).map((b) => ({
+      name: b.batchName,
+      count: b.studentCount,
+      sections: (b.sections || []).join(', '),
+    })),
+  }));
+
+  const batchStats = summary?.batches || [];
+  const totalStudentsLabel =
+    summary !== null ? summary.totalStudents : loadingSummary ? '…' : '—';
+  const totalSectionsLabel =
+    summary !== null ? summary.totalSections : loadingSummary ? '…' : '—';
+  const sessionWindowLabel = scheduleCards[0]?.time || '03:00 PM – 03:45 PM';
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -109,10 +141,11 @@ export default function HomePage() {
               </h1>
 
               <p className="mx-auto mt-5 max-w-2xl text-base leading-relaxed text-[#64748B] sm:text-lg lg:mx-0">
-                Built for speed and accuracy across all <strong>408 students</strong> and{' '}
-                <strong>18 sections</strong>. Record Monday, Thursday, and Saturday sessions from
-                any phone or laptop, manage rosters in MongoDB Atlas, and export clean 4-column
-                Excel &amp; PDF reports effortlessly.
+                Built for speed and accuracy across all{' '}
+                <strong>{totalStudentsLabel} students</strong> and{' '}
+                <strong>{totalSectionsLabel} sections</strong>. Record Monday, Thursday, and
+                Saturday sessions from any phone or laptop, manage rosters in MongoDB Atlas, and
+                export clean 4-column Excel &amp; PDF reports effortlessly.
               </p>
 
               <div className="mt-8 flex flex-col items-center justify-center gap-3.5 sm:flex-row lg:justify-start">
@@ -155,43 +188,59 @@ export default function HomePage() {
                     <p className="text-xs font-bold uppercase tracking-wider text-blue-100">
                       Session Window
                     </p>
-                    <p className="text-lg font-extrabold">03:00 PM – 03:45 PM</p>
+                    <p className="text-lg font-extrabold">{sessionWindowLabel}</p>
                   </div>
                   <span className="rounded-xl bg-white/20 px-3 py-1.5 text-xs font-bold backdrop-blur-sm">
-                    408 Total Students
+                    {summary !== null
+                      ? `${summary.totalStudents} Total Students`
+                      : loadingSummary
+                      ? 'Loading...'
+                      : 'Unavailable'}
                   </span>
                 </div>
 
                 <div className="p-5 sm:p-6 space-y-3 bg-white">
-                  {SCHEDULE_CARDS.map((item) => (
-                    <div
-                      key={item.day}
-                      className="flex items-center justify-between gap-3 rounded-xl border border-[#E0ECFF] bg-[#F8FBFF] px-4 py-3"
-                    >
-                      <div>
-                        <p className="text-sm font-extrabold text-[#1E293B]">{item.day}</p>
-                        <p className="text-xs font-semibold text-[#2563EB]">{item.batches}</p>
-                      </div>
-                      <span className="rounded-full border border-[#DBEAFE] bg-white px-3 py-1 text-xs font-extrabold text-[#1D4ED8] shadow-sm">
-                        {item.total} Students
-                      </span>
+                  {loadingSummary ? (
+                    <div className="flex items-center justify-center gap-2 py-10 text-sm font-semibold text-[#64748B]">
+                      <Loader2 className="h-4 w-4 animate-spin text-[#2563EB]" />
+                      Loading live counts...
                     </div>
-                  ))}
+                  ) : summaryError ? (
+                    <div className="rounded-xl border border-[#E0ECFF] bg-[#F8FBFF] px-4 py-8 text-center text-sm font-medium text-[#64748B]">
+                      Live cohort counts are currently unavailable.
+                    </div>
+                  ) : (
+                    <>
+                      {scheduleCards.map((item) => (
+                        <div
+                          key={item.dayKey}
+                          className="flex items-center justify-between gap-3 rounded-xl border border-[#E0ECFF] bg-[#F8FBFF] px-4 py-3"
+                        >
+                          <div>
+                            <p className="text-sm font-extrabold text-[#1E293B]">{item.day}</p>
+                            <p className="text-xs font-semibold text-[#2563EB]">{item.batches}</p>
+                          </div>
+                          <span className="rounded-full border border-[#DBEAFE] bg-white px-3 py-1 text-xs font-extrabold text-[#1D4ED8] shadow-sm">
+                            {item.total} Students
+                          </span>
+                        </div>
+                      ))}
 
-                  <div className="pt-2 grid grid-cols-3 gap-2 text-center">
-                    <div className="rounded-xl border border-[#E0ECFF] bg-[#EFF6FF] py-2.5 px-2">
-                      <p className="text-lg font-extrabold text-[#1D4ED8]">160</p>
-                      <p className="text-[11px] font-bold text-[#64748B]">Batch 1</p>
-                    </div>
-                    <div className="rounded-xl border border-[#E0ECFF] bg-[#EFF6FF] py-2.5 px-2">
-                      <p className="text-lg font-extrabold text-[#1D4ED8]">85</p>
-                      <p className="text-[11px] font-bold text-[#64748B]">Batch 2</p>
-                    </div>
-                    <div className="rounded-xl border border-[#E0ECFF] bg-[#EFF6FF] py-2.5 px-2">
-                      <p className="text-lg font-extrabold text-[#1D4ED8]">163</p>
-                      <p className="text-[11px] font-bold text-[#64748B]">Batch 3</p>
-                    </div>
-                  </div>
+                      <div className="pt-2 grid grid-cols-3 gap-2 text-center">
+                        {batchStats.map((b) => (
+                          <div
+                            key={b.batchId}
+                            className="rounded-xl border border-[#E0ECFF] bg-[#EFF6FF] py-2.5 px-2"
+                          >
+                            <p className="text-lg font-extrabold text-[#1D4ED8]">
+                              {b.studentCount}
+                            </p>
+                            <p className="text-[11px] font-bold text-[#64748B]">{b.batchName}</p>
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
             </div>
@@ -229,54 +278,65 @@ export default function HomePage() {
             </h2>
           </div>
 
-          <div className="grid gap-6 md:grid-cols-3">
-            {SCHEDULE_CARDS.map((card) => (
-              <div
-                key={card.day}
-                className={`rounded-2xl border bg-gradient-to-br p-6 shadow-soft transition hover:-translate-y-0.5 hover:shadow-hover ${card.accent}`}
-              >
-                <div className="flex items-start justify-between gap-2 mb-4">
-                  <div>
-                    <span
-                      className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-bold ${card.pill}`}
-                    >
-                      {card.batches}
-                    </span>
-                    <h3 className="mt-2.5 text-2xl font-extrabold text-[#1E293B]">{card.day}</h3>
-                  </div>
-                  <div className="rounded-xl border border-[#DBEAFE] bg-white px-3 py-1.5 text-center">
-                    <p className="text-lg font-extrabold leading-none text-[#1E293B]">{card.total}</p>
-                    <p className="mt-0.5 text-[10px] font-bold uppercase text-[#64748B]">Students</p>
-                  </div>
-                </div>
-
-                <p className="mb-4 flex items-center gap-1.5 text-xs font-semibold text-[#475569]">
-                  <CalendarClock className="h-3.5 w-3.5 text-[#2563EB]" />
-                  {card.time}
-                </p>
-
-                <div className="space-y-2.5">
-                  {card.groups.map((g) => (
-                    <div
-                      key={g.name}
-                      className="rounded-xl border border-[#E0ECFF] bg-white/90 px-3.5 py-2.5"
-                    >
-                      <div className="flex items-center justify-between text-xs font-bold">
-                        <span className="inline-flex items-center gap-1 text-[#1D4ED8]">
-                          <Layers className="h-3.5 w-3.5" />
-                          {g.name}
-                        </span>
-                        <span className="text-[#64748B]">{g.count} Students</span>
-                      </div>
-                      <p className="mt-1 text-xs font-semibold text-[#334155]">
-                        Sections: {g.sections}
-                      </p>
+          {loadingSummary ? (
+            <div className="club-card flex items-center justify-center gap-2 py-12 text-sm font-semibold text-[#64748B]">
+              <Loader2 className="h-4 w-4 animate-spin text-[#2563EB]" />
+              Loading weekly schedule...
+            </div>
+          ) : summaryError ? (
+            <div className="club-card px-6 py-10 text-center text-sm font-medium text-[#64748B]">
+              Unable to load live weekly schedule counts right now.
+            </div>
+          ) : (
+            <div className="grid gap-6 md:grid-cols-3">
+              {scheduleCards.map((card) => (
+                <div
+                  key={card.dayKey}
+                  className={`rounded-2xl border bg-gradient-to-br p-6 shadow-soft transition hover:-translate-y-0.5 hover:shadow-hover ${card.accent}`}
+                >
+                  <div className="flex items-start justify-between gap-2 mb-4">
+                    <div>
+                      <span
+                        className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-bold ${card.pill}`}
+                      >
+                        {card.batches}
+                      </span>
+                      <h3 className="mt-2.5 text-2xl font-extrabold text-[#1E293B]">{card.day}</h3>
                     </div>
-                  ))}
+                    <div className="rounded-xl border border-[#DBEAFE] bg-white px-3 py-1.5 text-center">
+                      <p className="text-lg font-extrabold leading-none text-[#1E293B]">{card.total}</p>
+                      <p className="mt-0.5 text-[10px] font-bold uppercase text-[#64748B]">Students</p>
+                    </div>
+                  </div>
+
+                  <p className="mb-4 flex items-center gap-1.5 text-xs font-semibold text-[#475569]">
+                    <CalendarClock className="h-3.5 w-3.5 text-[#2563EB]" />
+                    {card.time}
+                  </p>
+
+                  <div className="space-y-2.5">
+                    {card.groups.map((g) => (
+                      <div
+                        key={g.name}
+                        className="rounded-xl border border-[#E0ECFF] bg-white/90 px-3.5 py-2.5"
+                      >
+                        <div className="flex items-center justify-between text-xs font-bold">
+                          <span className="inline-flex items-center gap-1 text-[#1D4ED8]">
+                            <Layers className="h-3.5 w-3.5" />
+                            {g.name}
+                          </span>
+                          <span className="text-[#64748B]">{g.count} Students</span>
+                        </div>
+                        <p className="mt-1 text-xs font-semibold text-[#334155]">
+                          Sections: {g.sections}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </section>
       </main>
 
