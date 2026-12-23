@@ -30,7 +30,7 @@ export function exportReportToExcel({
 
   const sheetData = [
     ['Vignan Coding Club — Overall Attendance Report'],
-    [`Overall Attendance up to ${endDate} (Baseline: 100%)`, `Day: ${dayLabel}`, `Batch: ${batchLabel}`, `Total Students: ${rows.length}`],
+    [`Overall Attendance up to ${endDate} (Initial: 0%)`, `Day: ${dayLabel}`, `Batch: ${batchLabel}`, `Total Students: ${rows.length}`],
     [],
     ['Reg No', 'Name', 'Batch Name', 'Attendance Percentage (%)'],
   ];
@@ -40,7 +40,7 @@ export function exportReportToExcel({
       row.regNo || '',
       row.name || '',
       row.batchName || '',
-      row.attendancePercentage || '100.00%',
+      row.attendancePercentage || '0.00%',
     ]);
   }
 
@@ -109,7 +109,7 @@ export function exportReportToPDF({
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.5);
   doc.text(
-    `Overall up to: ${endDate} (Baseline 100%)   |   Day: ${dayLabel}   |   Batch: ${batchLabel}   |   Students: ${rows.length}`,
+    `Overall up to: ${endDate} (Initial: 0%)   |   Day: ${dayLabel}   |   Batch: ${batchLabel}   |   Students: ${rows.length}`,
     marginX + 18,
     74
   );
@@ -118,7 +118,7 @@ export function exportReportToPDF({
     row.regNo || '',
     row.name || '—',
     row.batchName || '',
-    row.attendancePercentage || '100.00%',
+    row.attendancePercentage || '0.00%',
   ]);
 
   autoTable(doc, {

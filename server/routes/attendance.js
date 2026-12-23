@@ -308,9 +308,10 @@ router.get('/report', authMiddleware, async (req, res, next) => {
       const batchId = st.batchId || getBatchIdForSection(st.section);
       const batchName = getBatchName(batchId, st.section);
       const counts = statsByStudentId.get(sid) || { present: 0, absent: 0, totalSessions: 0 };
-      // Overall attendance starts at 100% and is reduced only by Absent records
+      // Overall attendance starts at 0% when no finalized classes have been conducted.
+      // Present = 100%, Absent = 0%, so average = (present / totalSessions) * 100.
       const pctNum =
-        counts.totalSessions > 0 ? (counts.present / counts.totalSessions) * 100 : 100;
+        counts.totalSessions > 0 ? (counts.present / counts.totalSessions) * 100 : 0;
 
       return {
         studentId: sid,

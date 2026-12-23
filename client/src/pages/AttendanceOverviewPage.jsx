@@ -334,7 +334,7 @@ export default function AttendanceOverviewPage() {
                               {row.absent > 0 ? ` (${row.absent}A)` : ''}
                             </span>
                           ) : (
-                            <span className="text-[11px] text-[#94A3B8]">No absences</span>
+                            <span className="text-[11px] text-[#94A3B8]">No classes</span>
                           )}
                           <span
                             className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-bold ${

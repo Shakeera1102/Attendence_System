@@ -295,7 +295,7 @@ export default function HomePage() {
           <div className="flex flex-wrap items-center justify-center gap-3">
             <div className="inline-flex items-center gap-2 rounded-full border border-[#DBEAFE] bg-[#EFF6FF] px-4 py-2 text-xs font-bold text-[#1E293B]">
               <User className="h-3.5 w-3.5 text-[#2563EB]" />
-              <span>Name: Azmal</span>
+              <span>Name: Shaik Ajmal</span>
             </div>
             <a
               href="tel:7330606073"

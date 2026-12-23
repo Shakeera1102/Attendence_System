@@ -468,7 +468,7 @@ test('historical records without status field are preserved in reports', async (
   assert.equal(draftBody.code, 'SESSION_ALREADY_SUBMITTED');
 });
 
-test('overall attendance report calculates cumulatively from 100% across previous sessions up to endDate', async (t) => {
+test('overall attendance report starts at 0% and calculates average across finalized sessions up to endDate', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: MONDAY_IST.getTime() });
   const initialDocs = [
     // Legacy batch record on 2026-12-14 (superseded by day-scoped record below)
@@ -537,7 +537,7 @@ test('overall attendance report calculates cumulatively from 100% across previou
   assert.equal(byReg.get('231FA04001').totalSessions, 2);
   assert.equal(byReg.get('231FA04001').absent, 0);
 
-  // st-2: Present then Absent => reduced from 100% to 50.00%
+  // st-2: Present then Absent => 1/2 = 50.00%
   assert.equal(byReg.get('231FA04002').percentageValue, 50);
   assert.equal(byReg.get('231FA04002').attendancePercentage, '50.00%');
   assert.equal(byReg.get('231FA04002').present, 1);
@@ -546,9 +546,78 @@ test('overall attendance report calculates cumulatively from 100% across previou
   // st-3: Absent then Present => 50.00%
   assert.equal(byReg.get('231FA04003').percentageValue, 50);
 
-  // st-4: No submitted sessions (only draft) => starts at 100.00%
-  assert.equal(byReg.get('231FA04004').percentageValue, 100);
-  assert.equal(byReg.get('231FA04004').attendancePercentage, '100.00%');
+  // st-4: No finalized sessions (only draft) => starts at 0.00%
+  assert.equal(byReg.get('231FA04004').percentageValue, 0);
+  assert.equal(byReg.get('231FA04004').attendancePercentage, '0.00%');
+  assert.equal(byReg.get('231FA04004').totalSessions, 0);
+});
+
+test('attendance percentage averages Present (100%) and Absent (0%) ignoring Unmarked and drafts', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: MONDAY_IST.getTime() });
+  const initialDocs = [
+    {
+      _id: 'sess-1',
+      dayKey: 'monday',
+      date: '2026-12-07',
+      status: 'submitted',
+      records: [
+        { studentId: 'st-1', regNo: '231FA04001', section: 'II-1', status: 'Present' }, // 100
+        { studentId: 'st-2', regNo: '231FA04002', section: 'II-1', status: 'Present' }, // 100
+        { studentId: 'st-3', regNo: '231FA04003', section: 'II-8', status: 'Unmarked' }, // ignored
+      ],
+      updatedAt: '2026-12-07T10:00:00.000Z',
+    },
+    {
+      _id: 'sess-2',
+      dayKey: 'monday',
+      date: '2026-12-14',
+      status: 'submitted',
+      records: [
+        { studentId: 'st-1', regNo: '231FA04001', section: 'II-1', status: 'Present' }, // 100
+        { studentId: 'st-2', regNo: '231FA04002', section: 'II-1', status: 'Absent' },  // 0
+      ],
+      updatedAt: '2026-12-14T10:00:00.000Z',
+    },
+    {
+      _id: 'sess-3',
+      dayKey: 'monday',
+      date: '2026-12-21',
+      status: 'submitted',
+      records: [
+        { studentId: 'st-1', regNo: '231FA04001', section: 'II-1', status: 'Absent' },  // 0
+        { studentId: 'st-2', regNo: '231FA04002', section: 'II-1', status: 'Present' }, // 100
+      ],
+      updatedAt: '2026-12-21T10:00:00.000Z',
+    },
+  ];
+  const { baseUrl, token } = await setupStatefulTestServer(t, SAMPLE_ROSTER, initialDocs);
+
+  const res = await fetch(
+    `${baseUrl}/report?startDate=2026-12-07&endDate=2026-12-21&day=all&batchId=all`,
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  const byReg = new Map(body.rows.map((r) => [r.regNo, r]));
+
+  // (100 + 100 + 0) / 3 = 66.67%
+  assert.equal(byReg.get('231FA04001').percentageValue, 66.67);
+  assert.equal(byReg.get('231FA04001').attendancePercentage, '66.67%');
+  assert.equal(byReg.get('231FA04001').totalSessions, 3);
+
+  // (100 + 0 + 100) / 3 = 66.67%
+  assert.equal(byReg.get('231FA04002').percentageValue, 66.67);
+  assert.equal(byReg.get('231FA04002').attendancePercentage, '66.67%');
+  assert.equal(byReg.get('231FA04002').totalSessions, 3);
+
+  // Unmarked only => 0 classes counted => 0.00%
+  assert.equal(byReg.get('231FA04003').percentageValue, 0);
+  assert.equal(byReg.get('231FA04003').attendancePercentage, '0.00%');
+  assert.equal(byReg.get('231FA04003').totalSessions, 0);
+
+  // No records at all => 0.00%
+  assert.equal(byReg.get('231FA04004').percentageValue, 0);
+  assert.equal(byReg.get('231FA04004').attendancePercentage, '0.00%');
   assert.equal(byReg.get('231FA04004').totalSessions, 0);
 });
 
