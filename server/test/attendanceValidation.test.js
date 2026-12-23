@@ -551,3 +551,57 @@ test('overall attendance report calculates cumulatively from 100% across previou
   assert.equal(byReg.get('231FA04004').attendancePercentage, '100.00%');
   assert.equal(byReg.get('231FA04004').totalSessions, 0);
 });
+
+test('final submit ignores orphaned unmarked entries from deleted or replaced students', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: MONDAY_IST.getTime() });
+  const initialDocs = [
+    {
+      _id: 'draft-with-orphan',
+      dayKey: 'monday',
+      date: '2026-12-21',
+      day: 'Monday',
+      status: 'draft',
+      records: [
+        // Stale student no longer present in SAMPLE_ROSTER with status Unmarked
+        {
+          studentId: 'old-deleted-student-999',
+          regNo: '241FA04999',
+          name: 'Old Student',
+          section: 'II-1',
+          batchId: 1,
+          status: 'Unmarked',
+          clientUpdatedAt: 1000,
+        },
+        // Current roster students all marked Present
+        ...SAMPLE_ROSTER.map((st) => makeRecord(st, 'Present', 2000)),
+      ],
+      sectionConfirmations: [
+        { section: 'II-1', batchId: 1, status: 'confirmed', total: 2, present: 2, absent: 0 },
+        { section: 'II-8', batchId: 1, status: 'confirmed', total: 1, present: 1, absent: 0 },
+        { section: 'II-3', batchId: 2, status: 'confirmed', total: 1, present: 1, absent: 0 },
+      ],
+      auditLog: [],
+      updatedAt: '2026-12-21T10:00:00.000Z',
+    },
+  ];
+  const { baseUrl, token } = await setupStatefulTestServer(t, SAMPLE_ROSTER, initialDocs);
+
+  const submitRes = await fetch(`${baseUrl}/monday`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({
+      date: '2026-12-21',
+      day: 'Monday',
+      records: SAMPLE_ROSTER.map((st) => makeRecord(st, 'Present', 2000)),
+    }),
+  });
+
+  assert.equal(submitRes.status, 200);
+  const body = await submitRes.json();
+  assert.equal(body.attendance.status, 'submitted');
+  assert.deepEqual(body.summary, { total: 4, present: 4, absent: 0, unmarked: 0 });
+  assert.equal(
+    body.attendance.records.some((r) => r.studentId === 'old-deleted-student-999'),
+    false
+  );
+});

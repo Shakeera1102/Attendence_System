@@ -946,22 +946,26 @@ router.post('/:target', authMiddleware, async (req, res, next) => {
     }
 
     const invalidEntries = [];
-    for (const [sid, submitted] of merged.recordMap.entries()) {
-      if (savedStudentIds.has(sid) || seenUnmarkedIds.has(sid)) continue;
-      if (!VALID_SUBMIT_STATUSES.has(submitted.status)) {
-        seenUnmarkedIds.add(sid);
-        invalidEntries.push({
-          studentId: sid,
-          regNo: submitted.regNo,
-          name: submitted.name,
-          section: submitted.section,
-          batchId: submitted.batchId,
-          batchName: submitted.batchName,
-          room: submitted.room,
-        });
-      } else if (rosterStudents.length === 0) {
-        savedStudentIds.add(sid);
-        records.push(submitted);
+    // Only validate leftover entries when the roster itself is empty; otherwise ignore
+    // stale/orphaned entries from previously deleted or replaced students in old drafts.
+    if (rosterStudents.length === 0) {
+      for (const [sid, submitted] of merged.recordMap.entries()) {
+        if (savedStudentIds.has(sid) || seenUnmarkedIds.has(sid)) continue;
+        if (!VALID_SUBMIT_STATUSES.has(submitted.status)) {
+          seenUnmarkedIds.add(sid);
+          invalidEntries.push({
+            studentId: sid,
+            regNo: submitted.regNo,
+            name: submitted.name,
+            section: submitted.section,
+            batchId: submitted.batchId,
+            batchName: submitted.batchName,
+            room: submitted.room,
+          });
+        } else {
+          savedStudentIds.add(sid);
+          records.push(submitted);
+        }
       }
     }
 
