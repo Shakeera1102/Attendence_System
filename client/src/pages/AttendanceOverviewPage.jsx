@@ -12,7 +12,7 @@ import {
 import Navbar from '../components/Navbar';
 import api from '../services/api';
 import { useToast } from '../context/ToastContext';
-import { getTodayDateString } from '../utils/dateUtils';
+import { formatDDMMYYYY, getTodayDateString } from '../utils/dateUtils';
 import { exportReportToExcel, exportReportToPDF } from '../utils/exportUtils';
 
 export default function AttendanceOverviewPage() {
@@ -35,6 +35,8 @@ export default function AttendanceOverviewPage() {
     if (startDate > endDate) {
       setError('Start Date cannot be after End Date.');
       setRows([]);
+      setSessionsMatched(0);
+      setLoading(false);
       return;
     }
 
@@ -265,10 +267,19 @@ export default function AttendanceOverviewPage() {
           <div className="border-b border-[#E0ECFF] bg-[#EFF6FF]/70 px-5 py-3.5 sm:px-6 flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="text-sm font-bold text-[#1D4ED8]">
-                Overall Attendance up to <span className="font-mono">{endDate}</span>
+                {startDate === endDate ? (
+                  <>
+                    Attendance for <span className="font-mono">{formatDDMMYYYY(startDate)}</span>
+                  </>
+                ) : (
+                  <>
+                    Attendance from <span className="font-mono">{formatDDMMYYYY(startDate)}</span> to{' '}
+                    <span className="font-mono">{formatDDMMYYYY(endDate)}</span>
+                  </>
+                )}
               </p>
               <p className="text-xs text-[#475569]">
-                Calculated cumulatively from all previous sessions (starts at 100%, reduced by absences).
+                Calculated only from submitted sessions within the selected date range (inclusive). Future and unsubmitted dates are excluded.
               </p>
             </div>
             <div className="flex items-center gap-3 text-xs font-semibold text-[#64748B]">
@@ -277,7 +288,9 @@ export default function AttendanceOverviewPage() {
                 {filteredRows.length} Students
               </span>
               <span>•</span>
-              <span>{sessionsMatched} Total Sessions Included</span>
+              <span>
+                {sessionsMatched} Conducted {sessionsMatched === 1 ? 'Session' : 'Sessions'} in Range
+              </span>
             </div>
           </div>
 

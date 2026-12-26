@@ -113,10 +113,23 @@ async function setupStatefulTestServer(t, roster, initialDocs = []) {
   });
 
   const address = server.address();
-  const token = jwt.sign({ userId: 'coord-1' }, process.env.JWT_SECRET);
+  const token = jwt.sign(
+    { userId: 'coord-1', name: 'Test Coordinator', role: 'coordinator' },
+    process.env.JWT_SECRET
+  );
+  const studentToken = jwt.sign(
+    { userId: 'student-1', name: 'Student User', role: 'student' },
+    process.env.JWT_SECRET
+  );
+  const adminToken = jwt.sign(
+    { userId: 'admin-1', name: 'Club Admin', role: 'admin' },
+    process.env.JWT_SECRET
+  );
   return {
     baseUrl: `http://127.0.0.1:${address.port}/api/attendance`,
     token,
+    studentToken,
+    adminToken,
     docs,
   };
 }
@@ -468,88 +481,332 @@ test('historical records without status field are preserved in reports', async (
   assert.equal(draftBody.code, 'SESSION_ALREADY_SUBMITTED');
 });
 
-test('overall attendance report starts at 0% and calculates average across finalized sessions up to endDate', async (t) => {
-  t.mock.timers.enable({ apis: ['Date'], now: MONDAY_IST.getTime() });
+test('date-range attendance report includes only submitted sessions within [startDate, endDate] inclusive', async (t) => {
+  // Set IST "today" to 2026-12-26 (Saturday)
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-26T12:00:00+05:30').getTime() });
   const initialDocs = [
-    // Legacy batch record on 2026-12-14 (superseded by day-scoped record below)
+    // Outside range (before startDate 2026-12-22) — MUST be excluded
     {
-      _id: 'legacy-batch-1',
+      _id: 'before-range',
+      dayKey: 'monday',
+      date: '2026-12-21',
+      status: 'submitted',
+      records: [
+        { studentId: 'st-1', regNo: '231FA04001', section: 'II-1', status: 'Absent' },
+        { studentId: 'st-2', regNo: '231FA04002', section: 'II-1', status: 'Absent' },
+      ],
+      updatedAt: '2026-12-21T10:00:00.000Z',
+    },
+    // Legacy batch record on 2026-12-22 (superseded by day-scoped record below)
+    {
+      _id: 'legacy-batch-22',
       batchId: 1,
-      date: '2026-12-14',
+      date: '2026-12-22',
       status: 'submitted',
       records: [{ studentId: 'st-1', regNo: '231FA04001', section: 'II-1', status: 'Absent' }],
-      updatedAt: '2026-12-14T08:00:00.000Z',
+      updatedAt: '2026-12-22T08:00:00.000Z',
     },
-    // Day-scoped record on 2026-12-14: st-1 Present, st-2 Present, st-3 Absent
+    // 5-day example: 22-12-2026 (P), 23-12-2026 (A), 24-12-2026 (P), 25-12-2026 (P), 26-12-2026 (A) => 3/5 = 60.00%
     {
-      _id: 'day-mon-1',
+      _id: 'day-22',
       dayKey: 'monday',
-      date: '2026-12-14',
+      date: '2026-12-22',
       status: 'submitted',
       records: [
         { studentId: 'st-1', regNo: '231FA04001', section: 'II-1', status: 'Present' },
         { studentId: 'st-2', regNo: '231FA04002', section: 'II-1', status: 'Present' },
-        { studentId: 'st-3', regNo: '231FA04003', section: 'II-8', status: 'Absent' },
       ],
-      updatedAt: '2026-12-14T10:00:00.000Z',
+      updatedAt: '2026-12-22T10:00:00.000Z',
     },
-    // Day-scoped record on 2026-12-21: st-1 Present, st-2 Absent, st-3 Present
     {
-      _id: 'day-mon-2',
-      dayKey: 'monday',
-      date: '2026-12-21',
+      _id: 'day-23',
+      dayKey: 'thursday',
+      date: '2026-12-23',
+      status: 'submitted',
+      records: [
+        { studentId: 'st-1', regNo: '231FA04001', section: 'II-1', status: 'Absent' },
+        { studentId: 'st-2', regNo: '231FA04002', section: 'II-1', status: 'Present' },
+      ],
+      updatedAt: '2026-12-23T10:00:00.000Z',
+    },
+    {
+      _id: 'day-24',
+      dayKey: 'thursday',
+      date: '2026-12-24',
       status: 'submitted',
       records: [
         { studentId: 'st-1', regNo: '231FA04001', section: 'II-1', status: 'Present' },
         { studentId: 'st-2', regNo: '231FA04002', section: 'II-1', status: 'Absent' },
-        { studentId: 'st-3', regNo: '231FA04003', section: 'II-8', status: 'Present' },
       ],
-      updatedAt: '2026-12-21T10:00:00.000Z',
+      updatedAt: '2026-12-24T10:00:00.000Z',
     },
-    // Unconfirmed draft on 2026-12-21 must be ignored
     {
-      _id: 'draft-mon-ignore',
-      dayKey: 'thursday',
-      date: '2026-12-21',
+      _id: 'day-25',
+      dayKey: 'saturday',
+      date: '2026-12-25',
+      status: 'submitted',
+      records: [
+        { studentId: 'st-1', regNo: '231FA04001', section: 'II-1', status: 'Present' },
+        { studentId: 'st-2', regNo: '231FA04002', section: 'II-1', status: 'Present' },
+      ],
+      updatedAt: '2026-12-25T10:00:00.000Z',
+    },
+    {
+      _id: 'day-26',
+      dayKey: 'saturday',
+      date: '2026-12-26',
+      status: 'submitted',
+      records: [
+        { studentId: 'st-1', regNo: '231FA04001', section: 'II-1', status: 'Absent' },
+        { studentId: 'st-2', regNo: '231FA04002', section: 'II-1', status: 'Present' },
+      ],
+      updatedAt: '2026-12-26T10:00:00.000Z',
+    },
+    // Unsubmitted draft inside range — MUST be ignored
+    {
+      _id: 'draft-26-ignore',
+      dayKey: 'saturday',
+      date: '2026-12-26',
       status: 'draft',
       records: [
-        { studentId: 'st-4', regNo: '231FA04004', section: 'II-3', status: 'Absent' },
+        { studentId: 'st-4', regNo: '231FA04004', section: 'II-3', status: 'Present' },
       ],
-      updatedAt: '2026-12-21T11:00:00.000Z',
+      updatedAt: '2026-12-26T11:00:00.000Z',
+    },
+    // Future date session — MUST be excluded
+    {
+      _id: 'future-28-ignore',
+      dayKey: 'monday',
+      date: '2026-12-28',
+      status: 'submitted',
+      records: [
+        { studentId: 'st-1', regNo: '231FA04001', section: 'II-1', status: 'Present' },
+        { studentId: 'st-4', regNo: '231FA04004', section: 'II-3', status: 'Present' },
+      ],
+      updatedAt: '2026-12-28T10:00:00.000Z',
     },
   ];
   const { baseUrl, token } = await setupStatefulTestServer(t, SAMPLE_ROSTER, initialDocs);
 
-  // Even when querying startDate=2026-12-21&endDate=2026-12-21, overall includes 2026-12-14 too
-  const res = await fetch(
-    `${baseUrl}/report?startDate=2026-12-21&endDate=2026-12-21&day=all&batchId=all`,
+  // 1) Multi-day inclusive range: 2026-12-22 to 2026-12-26
+  const rangeRes = await fetch(
+    `${baseUrl}/report?startDate=2026-12-22&endDate=2026-12-26&day=all&batchId=all`,
     { headers: { Authorization: `Bearer ${token}` } }
   );
-  assert.equal(res.status, 200);
-  const body = await res.json();
-  assert.equal(body.calculationScope, 'overall_up_to_end_date');
-  assert.equal(body.baselineDate, '2026-12-14');
-
-  const byReg = new Map(body.rows.map((r) => [r.regNo, r]));
-  // st-1: Present both days (legacy Absent superseded) => 2/2 = 100.00%
-  assert.equal(byReg.get('231FA04001').percentageValue, 100);
-  assert.equal(byReg.get('231FA04001').attendancePercentage, '100.00%');
-  assert.equal(byReg.get('231FA04001').totalSessions, 2);
-  assert.equal(byReg.get('231FA04001').absent, 0);
-
-  // st-2: Present then Absent => 1/2 = 50.00%
-  assert.equal(byReg.get('231FA04002').percentageValue, 50);
-  assert.equal(byReg.get('231FA04002').attendancePercentage, '50.00%');
-  assert.equal(byReg.get('231FA04002').present, 1);
-  assert.equal(byReg.get('231FA04002').absent, 1);
-
-  // st-3: Absent then Present => 50.00%
-  assert.equal(byReg.get('231FA04003').percentageValue, 50);
-
-  // st-4: No finalized sessions (only draft) => starts at 0.00%
+  assert.equal(rangeRes.status, 200);
+  const rangeBody = await rangeRes.json();
+  assert.equal(rangeBody.calculationScope, 'date_range_inclusive');
+  assert.equal(rangeBody.sessionsMatched, 5);
+  assert.deepEqual(rangeBody.conductedDates, [
+    '2026-12-22',
+    '2026-12-23',
+    '2026-12-24',
+    '2026-12-25',
+    '2026-12-26',
+  ]);
+  const byReg = new Map(rangeBody.rows.map((r) => [r.regNo, r]));
+  // st-1: 3 Present, 2 Absent out of 5 = 60.00%
+  assert.equal(byReg.get('231FA04001').present, 3);
+  assert.equal(byReg.get('231FA04001').absent, 2);
+  assert.equal(byReg.get('231FA04001').totalSessions, 5);
+  assert.equal(byReg.get('231FA04001').percentageValue, 60);
+  assert.equal(byReg.get('231FA04001').attendancePercentage, '60.00%');
+  // st-2: 4 Present, 1 Absent out of 5 = 80.00%
+  assert.equal(byReg.get('231FA04002').percentageValue, 80);
+  assert.equal(byReg.get('231FA04002').attendancePercentage, '80.00%');
+  // st-4: No submitted records (only draft & future) => 0.00%
   assert.equal(byReg.get('231FA04004').percentageValue, 0);
   assert.equal(byReg.get('231FA04004').attendancePercentage, '0.00%');
   assert.equal(byReg.get('231FA04004').totalSessions, 0);
+
+  // 2) Single-day selection: 2026-12-26 to 2026-12-26
+  const singleRes = await fetch(
+    `${baseUrl}/report?startDate=2026-12-26&endDate=2026-12-26&day=all&batchId=all`,
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  assert.equal(singleRes.status, 200);
+  const singleBody = await singleRes.json();
+  assert.equal(singleBody.sessionsMatched, 1);
+  const singleByReg = new Map(singleBody.rows.map((r) => [r.regNo, r]));
+  // st-1 was Absent on 26-12-2026 => 0/1 = 0.00%
+  assert.equal(singleByReg.get('231FA04001').totalSessions, 1);
+  assert.equal(singleByReg.get('231FA04001').percentageValue, 0);
+  // st-2 was Present on 26-12-2026 => 1/1 = 100.00%
+  assert.equal(singleByReg.get('231FA04002').totalSessions, 1);
+  assert.equal(singleByReg.get('231FA04002').percentageValue, 100);
+
+  // 3) Future-extended range (2026-12-22 to 2026-12-30) excludes future 2026-12-28 session
+  const futureExtRes = await fetch(
+    `${baseUrl}/report?startDate=2026-12-22&endDate=2026-12-30&day=all&batchId=all`,
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  assert.equal(futureExtRes.status, 200);
+  const futureExtBody = await futureExtRes.json();
+  assert.equal(futureExtBody.effectiveEndDate, '2026-12-26');
+  assert.equal(futureExtBody.sessionsMatched, 5);
+  assert.equal(futureExtBody.rows.find((r) => r.regNo === '231FA04001').percentageValue, 60);
+
+  // 4) Future-only range returns 0% safely with 0 sessions
+  const futureOnlyRes = await fetch(
+    `${baseUrl}/report?startDate=2026-12-27&endDate=2026-12-30&day=all&batchId=all`,
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  assert.equal(futureOnlyRes.status, 200);
+  const futureOnlyBody = await futureOnlyRes.json();
+  assert.equal(futureOnlyBody.sessionsMatched, 0);
+  assert.equal(futureOnlyBody.rows.every((r) => r.percentageValue === 0 && r.attendancePercentage === '0.00%'), true);
+
+  // 5) Batch filter (Batch 2 only) returns only Batch 2 students and 0 sessions since only Batch 1 had records
+  const batch2Res = await fetch(
+    `${baseUrl}/report?startDate=2026-12-22&endDate=2026-12-26&day=all&batchId=2`,
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  assert.equal(batch2Res.status, 200);
+  const batch2Body = await batch2Res.json();
+  assert.equal(batch2Body.totalStudents, 1);
+  assert.equal(batch2Body.rows[0].regNo, '231FA04004');
+  assert.equal(batch2Body.sessionsMatched, 0);
+  assert.equal(batch2Body.rows[0].percentageValue, 0);
+});
+
+test('coordinator can edit a submitted session in place with authorization, audit preservation, and immediate report refresh', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-26T15:00:00+05:30').getTime() });
+  const originalSubmittedAt = '2026-12-26T10:00:00.000Z';
+  const initialDocs = [
+    {
+      _id: 'submitted-sat-1',
+      dayKey: 'saturday',
+      date: '2026-12-26',
+      day: 'Saturday',
+      topic: 'Graphs',
+      status: 'submitted',
+      submittedAt: originalSubmittedAt,
+      submittedBy: 'coord-original',
+      records: [
+        makeRecord(SAMPLE_ROSTER[0], 'Present', 1000),
+        makeRecord(SAMPLE_ROSTER[1], 'Absent', 1000),
+        makeRecord(SAMPLE_ROSTER[2], 'Present', 1000),
+        makeRecord(SAMPLE_ROSTER[3], 'Absent', 1000),
+      ],
+      sectionConfirmations: [
+        { section: 'II-1', batchId: 1, status: 'confirmed', total: 2, present: 1, absent: 1 },
+        { section: 'II-8', batchId: 1, status: 'confirmed', total: 1, present: 1, absent: 0 },
+        { section: 'II-3', batchId: 2, status: 'confirmed', total: 1, present: 0, absent: 1 },
+      ],
+      auditLog: [
+        { action: 'session_submitted', section: 'ALL', note: 'Initial submit', by: 'coord-original', at: originalSubmittedAt },
+      ],
+      editCount: 0,
+      updatedAt: originalSubmittedAt,
+    },
+  ];
+  // Use Saturday roster (Batch 2 & 3 -> st-4 is in Batch 2)
+  const satRoster = [
+    { _id: 'st-4', batchId: 2, section: 'II-3', regNo: '231FA04004', name: 'Deepak' },
+    { _id: 'st-5', batchId: 3, section: 'II-5', regNo: '231FA04005', name: 'Esha' },
+  ];
+  initialDocs[0].records = [
+    makeRecord(satRoster[0], 'Absent', 1000),
+    makeRecord(satRoster[1], 'Present', 1000),
+  ];
+  initialDocs[0].sectionConfirmations = [
+    { section: 'II-3', batchId: 2, status: 'confirmed', confirmedAt: originalSubmittedAt, total: 1, present: 0, absent: 1 },
+    { section: 'II-5', batchId: 3, status: 'confirmed', confirmedAt: originalSubmittedAt, total: 1, present: 1, absent: 0 },
+  ];
+
+  const { baseUrl, token, studentToken, adminToken, docs } = await setupStatefulTestServer(
+    t,
+    satRoster,
+    initialDocs
+  );
+
+  // Unauthenticated PUT => 401
+  const unauthRes = await fetch(`${baseUrl}/saturday`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      date: '2026-12-26',
+      records: [makeRecord(satRoster[0], 'Present', 2000), makeRecord(satRoster[1], 'Present', 2000)],
+    }),
+  });
+  assert.equal(unauthRes.status, 401);
+
+  // Student role PUT => 403
+  const studentRes = await fetch(`${baseUrl}/saturday`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${studentToken}` },
+    body: JSON.stringify({
+      date: '2026-12-26',
+      records: [makeRecord(satRoster[0], 'Present', 2000), makeRecord(satRoster[1], 'Present', 2000)],
+    }),
+  });
+  assert.equal(studentRes.status, 403);
+
+  // Invalid status => 400
+  const invalidRes = await fetch(`${baseUrl}/saturday`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({
+      date: '2026-12-26',
+      records: [makeRecord(satRoster[0], 'Unmarked', 2000), makeRecord(satRoster[1], 'Present', 2000)],
+    }),
+  });
+  assert.equal(invalidRes.status, 400);
+
+  // Coordinator edits st-4 from Absent -> Present and st-5 from Present -> Absent
+  const editRes = await fetch(`${baseUrl}/saturday`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({
+      date: '2026-12-26',
+      topic: 'Graphs (Updated)',
+      records: [makeRecord(satRoster[0], 'Present', 3000), makeRecord(satRoster[1], 'Absent', 3000)],
+    }),
+  });
+  assert.equal(editRes.status, 200);
+  const editBody = await editRes.json();
+  assert.equal(editBody.message, 'Attendance updated successfully.');
+  assert.equal(editBody.changedCount, 2);
+  assert.equal(editBody.attendance.status, 'submitted'); // Locked again!
+  assert.equal(editBody.attendance.submittedAt, originalSubmittedAt); // Preserved!
+  assert.equal(editBody.attendance.submittedBy, 'coord-original'); // Preserved!
+  assert.equal(editBody.attendance.lastEditedBy, 'coord-1');
+  assert.equal(editBody.attendance.lastEditedByName, 'Test Coordinator');
+  assert.equal(editBody.attendance.editCount, 1);
+  assert.equal(editBody.attendance.topic, 'Graphs (Updated)');
+  assert.equal(editBody.attendance.auditLog.some((e) => e.action === 'session_edited'), true);
+  assert.equal(docs.length, 1); // No duplicate session created!
+
+  // Updated section confirmation counts stay aligned while preserving original confirmedAt
+  const ii3Confirm = editBody.attendance.sectionConfirmations.find((sc) => sc.section === 'II-3');
+  assert.equal(ii3Confirm.present, 1);
+  assert.equal(ii3Confirm.absent, 0);
+  assert.equal(ii3Confirm.confirmedAt, originalSubmittedAt);
+
+  // Report immediately reflects updated attendance
+  const reportRes = await fetch(
+    `${baseUrl}/report?startDate=2026-12-26&endDate=2026-12-26&day=saturday&batchId=all`,
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  assert.equal(reportRes.status, 200);
+  const reportBody = await reportRes.json();
+  assert.equal(reportBody.rows.find((r) => r.regNo === '231FA04004').percentageValue, 100);
+  assert.equal(reportBody.rows.find((r) => r.regNo === '231FA04005').percentageValue, 0);
+
+  // Admin can also edit
+  const adminRes = await fetch(`${baseUrl}/saturday`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+    body: JSON.stringify({
+      date: '2026-12-26',
+      records: [makeRecord(satRoster[0], 'Present', 4000), makeRecord(satRoster[1], 'Present', 4000)],
+    }),
+  });
+  assert.equal(adminRes.status, 200);
+  const adminBody = await adminRes.json();
+  assert.equal(adminBody.attendance.editCount, 2);
+  assert.equal(adminBody.attendance.lastEditedByName, 'Club Admin');
+  assert.equal(docs.length, 1);
 });
 
 test('attendance percentage averages Present (100%) and Absent (0%) ignoring Unmarked and drafts', async (t) => {

@@ -20,6 +20,7 @@ import {
   PencilLine,
   RefreshCw,
   RotateCcw,
+  Save,
   Search,
   Send,
   Trash2,
@@ -35,6 +36,7 @@ import SubmitAttendanceModal from '../components/SubmitAttendanceModal';
 import StudentFormModal from '../components/StudentFormModal';
 import ConfirmDeleteModal from '../components/ConfirmDeleteModal';
 import api from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import {
   DAY_THEMES,
@@ -69,7 +71,11 @@ export default function DayAttendancePage() {
   const dayKey = String(rawDay || '').trim().toLowerCase();
   const theme = DAY_THEMES[dayKey] || DAY_THEMES.monday;
   const navigate = useNavigate();
+  const { user } = useAuth();
   const { showToast } = useToast();
+  const canEditSubmitted = Boolean(
+    user && ['coordinator', 'admin'].includes(String(user.role || '').toLowerCase())
+  );
 
   // Strict weekday check based on selected Attendance Date (?date=YYYY-MM-DD)
   const [istInfo, setIstInfo] = useState(() => getISTWeekdayInfo());
@@ -93,6 +99,12 @@ export default function DayAttendancePage() {
   const [sectionConfirmations, setSectionConfirmations] = useState([]);
   const [sessionStatus, setSessionStatus] = useState('draft'); // 'draft' | 'submitted'
   const [submittedAt, setSubmittedAt] = useState(null);
+  const [lastEditedAt, setLastEditedAt] = useState(null);
+  const [lastEditedByName, setLastEditedByName] = useState('');
+  const [editCount, setEditCount] = useState(0);
+  const [isEditingSubmitted, setIsEditingSubmitted] = useState(false);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editSnapshot, setEditSnapshot] = useState(null);
   const [syncState, setSyncState] = useState('idle'); // 'idle' | 'saving' | 'saved' | 'offline' | 'error'
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
   const [isOnline, setIsOnline] = useState(
@@ -136,6 +148,7 @@ export default function DayAttendancePage() {
   const validationBannerRef = useRef(null);
   const highlightTimerRef = useRef(null);
   const sessionStatusRef = useRef('draft');
+  const isEditingSubmittedRef = useRef(false);
   const lockedSectionsRef = useRef(new Set());
   const attendanceReqIdRef = useRef(0);
 
@@ -168,6 +181,10 @@ export default function DayAttendancePage() {
   useEffect(() => {
     sessionStatusRef.current = sessionStatus;
   }, [sessionStatus]);
+
+  useEffect(() => {
+    isEditingSubmittedRef.current = isEditingSubmitted;
+  }, [isEditingSubmitted]);
 
   useEffect(() => {
     lockedSectionsRef.current = lockedSectionsSet;
@@ -206,7 +223,7 @@ export default function DayAttendancePage() {
   // Persist local draft immediately (synchronously) to protect against refresh/reload
   const persistLocalSnapshot = useCallback(
     (nextEntries, nextTopic = topicRef.current) => {
-      if (sessionStatusRef.current === 'submitted') return;
+      if (sessionStatusRef.current === 'submitted' || isEditingSubmittedRef.current) return;
       saveLocalDraft(dayKey, sessionDate, {
         topic: nextTopic,
         entries: nextEntries,
@@ -221,7 +238,7 @@ export default function DayAttendancePage() {
   const flushDraftSync = useCallback(
     async ({ silent = false, forceTopic = false } = {}) => {
       if (!VALID_DAY_KEYS.includes(dayKey) || isWrongDay) return true;
-      if (sessionStatusRef.current === 'submitted') return true;
+      if (sessionStatusRef.current === 'submitted' || isEditingSubmittedRef.current) return true;
       if (syncInFlightRef.current) return false;
 
       const currentEntries = entriesRef.current;
@@ -381,10 +398,13 @@ export default function DayAttendancePage() {
     };
   }, [flushDraftSync]);
 
-  // Warn browser before closing tab only if there are unsynced changes
+  // Warn browser before closing tab if there are unsynced draft changes or unsaved submitted edits
   useEffect(() => {
     const onBeforeUnload = (e) => {
-      if (sessionStatusRef.current === 'draft' && countUnsynced(entriesRef.current) > 0) {
+      const unsyncedDraft =
+        sessionStatusRef.current === 'draft' && countUnsynced(entriesRef.current) > 0;
+      const unsavedEdit = isEditingSubmittedRef.current && hasEditChangesRef.current;
+      if (unsyncedDraft || unsavedEdit) {
         e.preventDefault();
         e.returnValue = '';
       }
@@ -461,7 +481,13 @@ export default function DayAttendancePage() {
       setSectionConfirmations([]);
       setSessionStatus('draft');
       sessionStatusRef.current = 'draft';
+      setIsEditingSubmitted(false);
+      isEditingSubmittedRef.current = false;
+      setEditSnapshot(null);
       setSubmittedAt(null);
+      setLastEditedAt(null);
+      setLastEditedByName('');
+      setEditCount(0);
       setSubmitError('');
 
       setLoadingAttendance(true);
@@ -491,6 +517,9 @@ export default function DayAttendancePage() {
         setSessionStatus(serverStatus);
         sessionStatusRef.current = serverStatus;
         setSubmittedAt(data.submittedAt || null);
+        setLastEditedAt(data.lastEditedAt || null);
+        setLastEditedByName(data.lastEditedByName || '');
+        setEditCount(Number(data.editCount || 0));
 
         if (serverStatus === 'submitted') {
           const submittedEntries = {};
@@ -706,6 +735,27 @@ export default function DayAttendancePage() {
   }, [sections, batchFilter]);
 
   const isSessionSubmitted = sessionStatus === 'submitted';
+  const changedCount = useMemo(() => {
+    if (!isEditingSubmitted || !editSnapshot) return 0;
+    let count = 0;
+    for (const st of allStudents) {
+      const prev = editSnapshot.entriesMap[st._id]?.status || 'Unmarked';
+      const curr = entriesMap[st._id]?.status || 'Unmarked';
+      if (prev !== curr) count += 1;
+    }
+    return count;
+  }, [isEditingSubmitted, editSnapshot, allStudents, entriesMap]);
+
+  const hasEditChanges = useMemo(() => {
+    if (!isEditingSubmitted || !editSnapshot) return false;
+    return changedCount > 0 || topic.trim() !== (editSnapshot.topic || '').trim();
+  }, [isEditingSubmitted, editSnapshot, changedCount, topic]);
+
+  const hasEditChangesRef = useRef(false);
+  useEffect(() => {
+    hasEditChangesRef.current = hasEditChanges;
+  }, [hasEditChanges]);
+
   const canFinalSubmit =
     !isSessionSubmitted &&
     sessionTotals.total > 0 &&
@@ -754,11 +804,11 @@ export default function DayAttendancePage() {
 
   // Mark individual student immediately + persist local draft + schedule backend draft save
   const setStudentStatus = (student, nextStatus) => {
-    if (isSessionSubmitted) {
-      showToast('Attendance has already been submitted and is locked.', 'info');
+    if (isSessionSubmitted && !isEditingSubmitted) {
+      showToast('Attendance has already been submitted and is locked. Click "Edit Attendance" to modify.', 'info');
       return;
     }
-    if (lockedSectionsSet.has(student.section)) {
+    if (!isEditingSubmitted && lockedSectionsSet.has(student.section)) {
       showToast(
         `Section ${student.section} is confirmed. Click "Edit / Reopen Section" to make changes.`,
         'info'
@@ -784,22 +834,28 @@ export default function DayAttendancePage() {
           room: student.room || '',
           status: resolvedStatus,
           clientUpdatedAt: ts,
-          synced: false,
+          synced: isEditingSubmitted ? true : false,
         },
       };
       entriesRef.current = next;
-      persistLocalSnapshot(next, topicRef.current);
+      if (!isEditingSubmitted) {
+        persistLocalSnapshot(next, topicRef.current);
+      }
       return next;
     });
 
-    setSyncState(navigator.onLine ? 'saving' : 'offline');
-    scheduleDraftSync(250);
+    if (!isEditingSubmitted) {
+      setSyncState(navigator.onLine ? 'saving' : 'offline');
+      scheduleDraftSync(250);
+    }
   };
 
-  // Bulk status apply (skips locked/confirmed sections automatically)
+  // Bulk status apply (skips locked/confirmed sections unless editing a submitted session)
   const applyBulkStatus = (students, targetStatus, scopeLabel) => {
-    if (isSessionSubmitted) return;
-    const unlocked = (students || []).filter((st) => !lockedSectionsSet.has(st.section));
+    if (isSessionSubmitted && !isEditingSubmitted) return;
+    const unlocked = isEditingSubmitted
+      ? students || []
+      : (students || []).filter((st) => !lockedSectionsSet.has(st.section));
     if (unlocked.length === 0) {
       showToast('All students in this scope belong to confirmed sections.', 'info');
       return;
@@ -820,17 +876,21 @@ export default function DayAttendancePage() {
           room: st.room || '',
           status: targetStatus,
           clientUpdatedAt: tsBase + idx,
-          synced: false,
+          synced: isEditingSubmitted ? true : false,
         };
       });
       lastClientTsRef.current = tsBase + unlocked.length;
       entriesRef.current = next;
-      persistLocalSnapshot(next, topicRef.current);
+      if (!isEditingSubmitted) {
+        persistLocalSnapshot(next, topicRef.current);
+      }
       return next;
     });
 
-    setSyncState(navigator.onLine ? 'saving' : 'offline');
-    scheduleDraftSync(200);
+    if (!isEditingSubmitted) {
+      setSyncState(navigator.onLine ? 'saving' : 'offline');
+      scheduleDraftSync(200);
+    }
 
     const skippedCount = (students || []).length - unlocked.length;
     const suffix = skippedCount > 0 ? ` (${skippedCount} in confirmed sections skipped)` : '';
@@ -845,8 +905,10 @@ export default function DayAttendancePage() {
   };
 
   const requestBulkAction = ({ students, targetStatus, scopeLabel, isGlobal = false }) => {
-    if (isSessionSubmitted) return;
-    const unlocked = (students || []).filter((st) => !lockedSectionsSet.has(st.section));
+    if (isSessionSubmitted && !isEditingSubmitted) return;
+    const unlocked = isEditingSubmitted
+      ? students || []
+      : (students || []).filter((st) => !lockedSectionsSet.has(st.section));
     if (unlocked.length === 0) {
       showToast('All targeted sections are already confirmed. Reopen a section to edit.', 'info');
       return;
@@ -1103,6 +1165,121 @@ export default function DayAttendancePage() {
     }
   };
 
+  // Post-Submission Edit Workflow: unlock temporarily, edit in memory, save via PUT, re-lock
+  const handleStartEditSubmitted = () => {
+    if (!isSessionSubmitted || !canEditSubmitted) return;
+    const clonedEntries = {};
+    for (const [sid, entry] of Object.entries(entriesRef.current || {})) {
+      if (entry) clonedEntries[sid] = { ...entry };
+    }
+    setEditSnapshot({
+      entriesMap: clonedEntries,
+      topic: topicRef.current || '',
+    });
+    setSubmitError('');
+    setIsEditingSubmitted(true);
+    isEditingSubmittedRef.current = true;
+    showToast('Edit mode enabled. Make your changes and click Save Changes to re-lock.', 'info', 4000);
+  };
+
+  const handleCancelEditSubmitted = () => {
+    if (savingEdit) return;
+    if (editSnapshot) {
+      setEntriesMap(editSnapshot.entriesMap);
+      entriesRef.current = editSnapshot.entriesMap;
+      setTopic(editSnapshot.topic);
+      topicRef.current = editSnapshot.topic;
+    }
+    setEditSnapshot(null);
+    setSubmitError('');
+    setIsEditingSubmitted(false);
+    isEditingSubmittedRef.current = false;
+    showToast('Edit cancelled. Original submitted attendance was preserved.', 'info');
+  };
+
+  const handleSaveEditedAttendance = async () => {
+    if (savingEdit || !isSessionSubmitted || !isEditingSubmitted) return;
+
+    if (sessionTotals.unmarkedCount > 0) {
+      const msg = `Attendance incomplete: ${sessionTotals.unmarkedCount} ${
+        sessionTotals.unmarkedCount === 1 ? 'student is' : 'students are'
+      } unmarked. Please mark every student Present or Absent before saving changes.`;
+      setSubmitError(msg);
+      showToast(msg, 'error', 4500);
+      const firstUnmarked = sessionTotals.unmarkedStudents[0];
+      if (firstUnmarked) jumpToStudent(firstUnmarked);
+      return;
+    }
+
+    setSavingEdit(true);
+    setSubmitError('');
+    try {
+      const seenIds = new Set();
+      const records = [];
+      for (const st of allStudents) {
+        if (seenIds.has(st._id)) continue;
+        seenIds.add(st._id);
+        const entry = entriesRef.current[st._id];
+        records.push({
+          studentId: st._id,
+          regNo: st.regNo,
+          name: st.name || '',
+          section: st.section,
+          batchId: st.batchId,
+          batchName: st.batchName,
+          room: st.room || '',
+          status: entry?.status || statusMap[st._id],
+          clientUpdatedAt: entry?.clientUpdatedAt || Date.now(),
+        });
+      }
+
+      const res = await api.put(`/attendance/${dayKey}`, {
+        date: sessionDate,
+        day: dayInfo?.dayLabel,
+        topic: topicRef.current.trim(),
+        records,
+      });
+
+      const savedDoc = res.data.attendance || {};
+      const nextEntries = {};
+      for (const rec of savedDoc.records || []) {
+        if (!rec.studentId) continue;
+        nextEntries[String(rec.studentId)] = {
+          ...rec,
+          studentId: String(rec.studentId),
+          synced: true,
+        };
+      }
+
+      setEntriesMap(nextEntries);
+      entriesRef.current = nextEntries;
+      setTopic(savedDoc.topic ?? topicRef.current);
+      topicRef.current = savedDoc.topic ?? topicRef.current;
+      if (Array.isArray(savedDoc.sectionConfirmations)) {
+        setSectionConfirmations(savedDoc.sectionConfirmations);
+      }
+      if (savedDoc.submittedAt) setSubmittedAt(savedDoc.submittedAt);
+      setLastEditedAt(savedDoc.lastEditedAt || new Date().toISOString());
+      setLastEditedByName(savedDoc.lastEditedByName || user?.name || user?.email || 'Coordinator');
+      setEditCount(Number(savedDoc.editCount || editCount + 1));
+
+      setSessionStatus('submitted');
+      sessionStatusRef.current = 'submitted';
+      setIsEditingSubmitted(false);
+      isEditingSubmittedRef.current = false;
+      setEditSnapshot(null);
+      setSyncState('saved');
+      clearLocalDraft(dayKey, sessionDate);
+      showToast(res.data.message || 'Attendance updated successfully.', 'success', 4500);
+    } catch (err) {
+      const msg = err.response?.data?.message || 'Failed to update attendance. Please try again.';
+      setSubmitError(msg);
+      showToast(msg, 'error', 5000);
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
   // Add Student inside a specific section
   const handleAddStudentToSection = async ({ regNo, name, batchId, section }) => {
     setStudentSubmitting(true);
@@ -1313,6 +1490,14 @@ export default function DayAttendancePage() {
 
   // Sync status pill helper
   const renderSyncBadge = () => {
+    if (isSessionSubmitted && isEditingSubmitted) {
+      return (
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#FCD34D] bg-[#FFFBEB] px-3 py-1 text-xs font-bold text-[#92400E]">
+          <LockOpen className="h-3.5 w-3.5" />
+          Editing Submitted Session
+        </span>
+      );
+    }
     if (isSessionSubmitted) {
       return (
         <span className="inline-flex items-center gap-1.5 rounded-full border border-[#6EE7B7] bg-[#D1FAE5] px-3 py-1 text-xs font-bold text-[#065F46]">
@@ -1401,6 +1586,12 @@ export default function DayAttendancePage() {
                           return;
                         }
                         if (nextDate === sessionDate) return;
+                        if (isEditingSubmittedRef.current && hasEditChangesRef.current) {
+                          const discard = window.confirm(
+                            'You have unsaved attendance changes. Discard changes and switch date?'
+                          );
+                          if (!discard) return;
+                        }
                         if (sessionStatusRef.current === 'draft' && countUnsynced(entriesRef.current) > 0) {
                           if (syncTimerRef.current) {
                             clearTimeout(syncTimerRef.current);
@@ -1635,13 +1826,15 @@ export default function DayAttendancePage() {
                   id="session-topic"
                   type="text"
                   value={topic}
-                  disabled={isSessionSubmitted}
+                  disabled={isSessionSubmitted && !isEditingSubmitted}
                   onChange={(e) => {
                     const nextTopic = e.target.value;
                     setTopic(nextTopic);
                     topicRef.current = nextTopic;
-                    persistLocalSnapshot(entriesRef.current, nextTopic);
-                    scheduleDraftSync(700, { forceTopic: true });
+                    if (!isEditingSubmittedRef.current) {
+                      persistLocalSnapshot(entriesRef.current, nextTopic);
+                      scheduleDraftSync(700, { forceTopic: true });
+                    }
                   }}
                   placeholder="e.g., Arrays & Hashing"
                   className="input-light min-h-[40px] py-2 disabled:bg-[#F1F5F9]"
@@ -1684,12 +1877,14 @@ export default function DayAttendancePage() {
                 </span>
                 <button
                   type="button"
-                  disabled={loadingAttendance || isSessionSubmitted || allStudents.length === 0}
+                  disabled={loadingAttendance || (isSessionSubmitted && !isEditingSubmitted) || allStudents.length === 0}
                   onClick={() =>
                     requestBulkAction({
                       students: allStudents,
                       targetStatus: 'Present',
-                      scopeLabel: `all unconfirmed sections (${dayInfo.dayLabel} session)`,
+                      scopeLabel: isEditingSubmitted
+                        ? `all sections (${dayInfo.dayLabel} session)`
+                        : `all unconfirmed sections (${dayInfo.dayLabel} session)`,
                       isGlobal: true,
                     })
                   }
@@ -1700,12 +1895,14 @@ export default function DayAttendancePage() {
                 </button>
                 <button
                   type="button"
-                  disabled={loadingAttendance || isSessionSubmitted || allStudents.length === 0}
+                  disabled={loadingAttendance || (isSessionSubmitted && !isEditingSubmitted) || allStudents.length === 0}
                   onClick={() =>
                     requestBulkAction({
                       students: allStudents,
                       targetStatus: 'Absent',
-                      scopeLabel: `all unconfirmed sections (${dayInfo.dayLabel} session)`,
+                      scopeLabel: isEditingSubmitted
+                        ? `all sections (${dayInfo.dayLabel} session)`
+                        : `all unconfirmed sections (${dayInfo.dayLabel} session)`,
                       isGlobal: true,
                     })
                   }
@@ -1716,12 +1913,14 @@ export default function DayAttendancePage() {
                 </button>
                 <button
                   type="button"
-                  disabled={loadingAttendance || isSessionSubmitted || allStudents.length === 0}
+                  disabled={loadingAttendance || (isSessionSubmitted && !isEditingSubmitted) || allStudents.length === 0}
                   onClick={() =>
                     requestBulkAction({
                       students: allStudents,
                       targetStatus: 'Unmarked',
-                      scopeLabel: `all unconfirmed sections (${dayInfo.dayLabel} session)`,
+                      scopeLabel: isEditingSubmitted
+                        ? `all sections (${dayInfo.dayLabel} session)`
+                        : `all unconfirmed sections (${dayInfo.dayLabel} session)`,
                       isGlobal: true,
                     })
                   }
@@ -1737,24 +1936,134 @@ export default function DayAttendancePage() {
 
         {/* ================= STATUS / VALIDATION BANNERS ================= */}
         {isSessionSubmitted && (
-          <section className="rounded-2xl border border-[#6EE7B7] bg-[#ECFDF5] p-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#A7F3D0] bg-white text-[#065F46]">
-                <CheckCircle2 className="h-5 w-5" />
-              </span>
-              <div>
-                <p className="text-sm font-extrabold text-[#065F46]">
-                  Attendance submitted for {dayInfo.dayLabel}, {formatDDMMYYYY(sessionDate)}.
-                </p>
-                <p className="text-xs text-[#047857]">
-                  Finalized records are locked and preserved in reports.
-                  {submittedAt ? ` Submitted at ${new Date(submittedAt).toLocaleTimeString('en-IN')}.` : ''}
-                </p>
+          <section
+            className={`rounded-2xl border p-4 space-y-3 ${
+              isEditingSubmitted
+                ? 'border-[#FCD34D] bg-[#FFFBEB]'
+                : 'border-[#6EE7B7] bg-[#ECFDF5]'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border bg-white ${
+                    isEditingSubmitted
+                      ? 'border-[#FCD34D] text-[#B45309]'
+                      : 'border-[#A7F3D0] text-[#065F46]'
+                  }`}
+                >
+                  {isEditingSubmitted ? (
+                    <LockOpen className="h-5 w-5" />
+                  ) : (
+                    <CheckCircle2 className="h-5 w-5" />
+                  )}
+                </span>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p
+                      className={`text-sm font-extrabold ${
+                        isEditingSubmitted ? 'text-[#92400E]' : 'text-[#065F46]'
+                      }`}
+                    >
+                      Attendance submitted for {dayInfo.dayLabel}, {formatDDMMYYYY(sessionDate)}.
+                    </p>
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+                        isEditingSubmitted
+                          ? 'border-[#FCD34D] bg-white text-[#92400E]'
+                          : 'border-[#6EE7B7] bg-[#D1FAE5] text-[#065F46]'
+                      }`}
+                    >
+                      {isEditingSubmitted ? (
+                        <>
+                          <LockOpen className="h-3 w-3" />
+                          Unlocked for Editing
+                        </>
+                      ) : (
+                        <>
+                          <Lock className="h-3 w-3" />
+                          Locked
+                        </>
+                      )}
+                    </span>
+                  </div>
+                  <p
+                    className={`text-xs ${
+                      isEditingSubmitted ? 'text-[#92400E]/90' : 'text-[#047857]'
+                    }`}
+                  >
+                    {isEditingSubmitted
+                      ? `Update any student status below and click Save Changes to re-lock. ${
+                          changedCount > 0
+                            ? `${changedCount} ${changedCount === 1 ? 'student' : 'students'} modified.`
+                            : 'No status changes yet.'
+                        }`
+                      : 'Finalized records are locked and preserved in reports.'}
+                    {submittedAt
+                      ? ` Submitted at ${new Date(submittedAt).toLocaleTimeString('en-IN')}.`
+                      : ''}
+                    {lastEditedAt
+                      ? ` Last edited at ${new Date(lastEditedAt).toLocaleString('en-IN')}${
+                          lastEditedByName ? ` by ${lastEditedByName}` : ''
+                        }.`
+                      : ''}
+                  </p>
+                </div>
               </div>
+              <Link to="/attendance-overview" className="btn-mint min-h-[38px] text-xs px-3.5 py-2">
+                View Reports
+              </Link>
             </div>
-            <Link to="/attendance-overview" className="btn-mint min-h-[38px] text-xs px-3.5 py-2">
-              View Reports
-            </Link>
+
+            {canEditSubmitted && (
+              <div
+                className={`flex flex-wrap items-center gap-2 border-t pt-3 ${
+                  isEditingSubmitted ? 'border-[#FDE68A]' : 'border-[#A7F3D0]'
+                }`}
+              >
+                {!isEditingSubmitted ? (
+                  <button
+                    type="button"
+                    onClick={handleStartEditSubmitted}
+                    disabled={loadingAttendance}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#2563EB] bg-white px-4 py-1.5 text-xs font-bold text-[#1D4ED8] shadow-sm transition hover:bg-[#EFF6FF] disabled:opacity-50"
+                  >
+                    <PencilLine className="h-3.5 w-3.5" />
+                    Edit Attendance
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleSaveEditedAttendance}
+                      disabled={savingEdit || loadingAttendance}
+                      className="btn-primary min-h-[38px] px-4 py-1.5 text-xs"
+                    >
+                      {savingEdit ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Save className="h-3.5 w-3.5" />
+                      )}
+                      {savingEdit ? 'Saving Changes...' : 'Save Changes'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCancelEditSubmitted}
+                      disabled={savingEdit}
+                      className="btn-secondary min-h-[38px] px-4 py-1.5 text-xs"
+                    >
+                      Cancel
+                    </button>
+                    {sessionTotals.unmarkedCount > 0 && (
+                      <span className="inline-flex items-center gap-1 text-xs font-bold text-[#991B1B]">
+                        <AlertTriangle className="h-3.5 w-3.5" />
+                        {sessionTotals.unmarkedCount} unmarked — mark all before saving
+                      </span>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
           </section>
         )}
 
@@ -1862,7 +2171,9 @@ export default function DayAttendancePage() {
                 unmarked: sec.students.length,
                 isConfirmed: false,
               };
-              const isLocked = secInfo.serverConfirmed || isSessionSubmitted;
+              const isLocked = isSessionSubmitted
+                ? !isEditingSubmitted
+                : secInfo.serverConfirmed;
 
               return (
                 <section key={sec.section} className="club-card overflow-hidden">
@@ -2182,7 +2493,7 @@ export default function DayAttendancePage() {
                       )}
                     </div>
 
-                    {!isSessionSubmitted && (
+                    {!isSessionSubmitted && !isEditingSubmitted && (
                       secInfo.isConfirmed || secInfo.needsReconfirm ? (
                         <button
                           type="button"
@@ -2214,6 +2525,54 @@ export default function DayAttendancePage() {
             })
           )}
         </div>
+
+        {/* ================= EDIT SUBMITTED ATTENDANCE ACTION CARD ================= */}
+        {isSessionSubmitted && isEditingSubmitted && (
+          <section className="club-card border-[#FCD34D] bg-[#FFFBEB]/60 p-4 sm:p-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h3 className="text-base font-extrabold text-[#92400E]">
+                Editing Submitted Attendance — {dayInfo.dayLabel}, {formatDDMMYYYY(sessionDate)}
+              </h3>
+              <p className="mt-1 text-xs sm:text-sm text-[#78350F]">
+                <span className="font-bold text-[#065F46]">{sessionTotals.present} Present</span> •{' '}
+                <span className="font-bold text-[#991B1B]">{sessionTotals.absent} Absent</span> •{' '}
+                <span
+                  className={`font-bold ${
+                    sessionTotals.unmarkedCount > 0 ? 'text-[#991B1B]' : 'text-[#065F46]'
+                  }`}
+                >
+                  {sessionTotals.unmarkedCount} Unmarked
+                </span>{' '}
+                • Changes:{' '}
+                <strong className="text-[#92400E]">{changedCount}</strong>
+              </p>
+            </div>
+
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center w-full sm:w-auto">
+              <button
+                type="button"
+                onClick={handleCancelEditSubmitted}
+                disabled={savingEdit}
+                className="btn-secondary min-h-[44px] px-5 text-sm w-full sm:w-auto"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveEditedAttendance}
+                disabled={savingEdit || loadingAttendance}
+                className="btn-primary min-h-[44px] px-6 text-sm w-full sm:w-auto"
+              >
+                {savingEdit ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Save className="h-4 w-4" />
+                )}
+                {savingEdit ? 'Saving Changes...' : 'Save Changes'}
+              </button>
+            </div>
+          </section>
+        )}
 
         {/* ================= FINAL SUBMISSION CARD ================= */}
         {!isSessionSubmitted && (
@@ -2288,7 +2647,31 @@ export default function DayAttendancePage() {
             </span>
           </div>
 
-          {canFinalSubmit ? (
+          {isSessionSubmitted && isEditingSubmitted ? (
+            <div className="flex items-center gap-1.5 flex-1 justify-end">
+              <button
+                type="button"
+                onClick={handleCancelEditSubmitted}
+                disabled={savingEdit}
+                className="btn-secondary min-h-[40px] px-3 text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveEditedAttendance}
+                disabled={savingEdit}
+                className="btn-primary min-h-[40px] px-3.5 text-xs"
+              >
+                {savingEdit ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Save className="h-3.5 w-3.5" />
+                )}
+                Save Changes
+              </button>
+            </div>
+          ) : canFinalSubmit ? (
             <button
               type="button"
               onClick={() => setSubmitConfirmOpen(true)}
@@ -2297,6 +2680,15 @@ export default function DayAttendancePage() {
             >
               <Send className="h-3.5 w-3.5" />
               Submit Attendance
+            </button>
+          ) : isSessionSubmitted && canEditSubmitted ? (
+            <button
+              type="button"
+              onClick={handleStartEditSubmitted}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#2563EB] bg-white px-3.5 text-xs font-bold text-[#1D4ED8] hover:bg-[#EFF6FF]"
+            >
+              <PencilLine className="h-3.5 w-3.5" />
+              Edit Attendance
             </button>
           ) : (
             <span className="text-[11px] font-bold text-[#64748B]">

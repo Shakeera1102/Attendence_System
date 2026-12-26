@@ -1,7 +1,7 @@
 const express = require('express');
 const AttendanceRecord = require('../models/AttendanceRecord');
 const Student = require('../models/Student');
-const { authMiddleware } = require('../middleware/auth');
+const { authMiddleware, requireCoordinator } = require('../middleware/auth');
 const {
   getDayAllocation,
   getRoomMapForDay,
@@ -212,8 +212,13 @@ router.get('/report', authMiddleware, async (req, res, next) => {
     const dayFilter = String(req.query.day || 'all').trim().toLowerCase();
     const batchFilterRaw = String(req.query.batchId || 'all').trim().toLowerCase();
 
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
-      return res.status(400).json({ message: 'startDate and endDate must be formatted as YYYY-MM-DD.' });
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(startDate) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(endDate) ||
+      !getDayFromDateString(startDate) ||
+      !getDayFromDateString(endDate)
+    ) {
+      return res.status(400).json({ message: 'startDate and endDate must be valid dates formatted as YYYY-MM-DD.' });
     }
     if (startDate > endDate) {
       return res.status(400).json({ message: 'Start Date cannot be after End Date.' });
@@ -239,10 +244,12 @@ router.get('/report', authMiddleware, async (req, res, next) => {
       studentQuery.section = { $in: daySections };
     }
 
-    // Overall cumulative attendance from all previous submitted/historical sessions up to endDate
-    // Exclude unconfirmed drafts so reports only include finalized attendance
+    // Include ONLY submitted/historical sessions within [startDate, min(endDate, today)] inclusive.
+    // Exclude future dates and unsubmitted draft sessions.
+    const effectiveEndDate = endDate > today ? today : endDate;
+    const hasSearchableRange = startDate <= effectiveEndDate;
     const attendanceQuery = {
-      date: { $lte: endDate },
+      date: { $gte: startDate, $lte: effectiveEndDate },
       status: { $ne: 'draft' },
     };
     if (dayFilter !== 'all') {
@@ -251,8 +258,10 @@ router.get('/report', authMiddleware, async (req, res, next) => {
 
     const [students, attendanceDocs] = await Promise.all([
       Student.find(studentQuery).lean(),
-      AttendanceRecord.find(attendanceQuery).lean(),
+      hasSearchableRange ? AttendanceRecord.find(attendanceQuery).lean() : Promise.resolve([]),
     ]);
+
+    const filteredStudentIds = new Set(students.map((st) => st._id.toString()));
 
     // Deduplicate per (studentId, date): day-scoped records supersede legacy batch records,
     // and newer updatedAt wins ties on the same date.
@@ -261,7 +270,10 @@ router.get('/report', authMiddleware, async (req, res, next) => {
 
     for (const doc of attendanceDocs) {
       if (!doc.date) continue;
-      matchedDates.add(doc.date);
+      if (doc.date < startDate || doc.date > effectiveEndDate) continue;
+      if (doc.status === 'draft') continue;
+      if (dayFilter !== 'all' && doc.dayKey && doc.dayKey !== dayFilter) continue;
+
       const isDayRecord = doc.batchId === undefined || doc.batchId === null;
       const updatedAt = new Date(doc.updatedAt || 0).getTime();
 
@@ -271,6 +283,9 @@ router.get('/report', authMiddleware, async (req, res, next) => {
         if (rec.status !== 'Present' && rec.status !== 'Absent') continue;
 
         const sid = rec.studentId.toString();
+        if (!filteredStudentIds.has(sid)) continue;
+
+        matchedDates.add(doc.date);
         const key = `${sid}|${doc.date}`;
         const prev = statusByStudentDate.get(key);
 
@@ -308,10 +323,11 @@ router.get('/report', authMiddleware, async (req, res, next) => {
       const batchId = st.batchId || getBatchIdForSection(st.section);
       const batchName = getBatchName(batchId, st.section);
       const counts = statsByStudentId.get(sid) || { present: 0, absent: 0, totalSessions: 0 };
-      // Overall attendance starts at 0% when no finalized classes have been conducted.
-      // Present = 100%, Absent = 0%, so average = (present / totalSessions) * 100.
-      const pctNum =
+      // Attendance Percentage = (Total Attended in Range / Total Conducted in Range) * 100.
+      // Defaults safely to 0.00% when no finalized classes were conducted in the selected range.
+      const rawPct =
         counts.totalSessions > 0 ? (counts.present / counts.totalSessions) * 100 : 0;
+      const pctNum = Number.isFinite(rawPct) ? rawPct : 0;
 
       return {
         studentId: sid,
@@ -338,12 +354,14 @@ router.get('/report', authMiddleware, async (req, res, next) => {
     return res.json({
       startDate,
       endDate,
+      effectiveEndDate,
       baselineDate: sortedDates[0] || null,
-      calculationScope: 'overall_up_to_end_date',
+      calculationScope: 'date_range_inclusive',
       day: dayFilter,
       batchId: batchFilterRaw,
       totalStudents: rows.length,
-      sessionsMatched: attendanceDocs.length,
+      sessionsMatched: sortedDates.length,
+      conductedDates: sortedDates,
       rows,
     });
   } catch (err) {
@@ -418,6 +436,10 @@ router.get('/:target', authMiddleware, async (req, res, next) => {
         sectionConfirmations: [],
         auditLog: [],
         submittedAt: null,
+        lastEditedAt: null,
+        lastEditedBy: null,
+        lastEditedByName: '',
+        editCount: 0,
         updatedAt: null,
         todayIST: getISTWeekdayInfo(),
       });
@@ -438,6 +460,10 @@ router.get('/:target', authMiddleware, async (req, res, next) => {
       sectionConfirmations: record.sectionConfirmations || [],
       auditLog: record.auditLog || [],
       submittedAt: record.submittedAt || (legacy ? record.updatedAt : null),
+      lastEditedAt: record.lastEditedAt || null,
+      lastEditedBy: record.lastEditedBy || null,
+      lastEditedByName: record.lastEditedByName || '',
+      editCount: record.editCount || 0,
       updatedAt: record.updatedAt,
       todayIST: getISTWeekdayInfo(),
     });
@@ -1060,6 +1086,272 @@ router.post('/:target', authMiddleware, async (req, res, next) => {
         message: 'Attendance for this session has already been submitted.',
       });
     }
+    return next(err);
+  }
+});
+
+// PUT /api/attendance/:target — Edit an already-submitted & locked attendance session in place
+router.put('/:target', authMiddleware, requireCoordinator, async (req, res, next) => {
+  try {
+    const scope = resolveScope(req.params.target);
+    if (!scope) {
+      return res.status(400).json({ message: 'Invalid target. Use monday, thursday, saturday, or batch 1-3.' });
+    }
+
+    const date = String(req.body.date || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !getDayFromDateString(date)) {
+      return res.status(400).json({ message: 'A valid date (YYYY-MM-DD) is required.' });
+    }
+
+    if (scope.type === 'day') {
+      const access = validateDayAccess(scope.dayKey, date);
+      if (!access.allowed) {
+        return res.status(403).json(access);
+      }
+    }
+
+    const filter = buildScopeFilter(scope, date);
+    const existingDoc = await AttendanceRecord.findOne(filter).lean();
+
+    if (!existingDoc) {
+      return res.status(404).json({
+        code: 'SESSION_NOT_FOUND',
+        message: `No submitted attendance record found for ${scope.dayKey || `Batch ${scope.batchId}`} (${date}).`,
+      });
+    }
+
+    if (!isLegacySubmitted(existingDoc)) {
+      return res.status(409).json({
+        code: 'SESSION_NOT_SUBMITTED',
+        message: 'Attendance for this session has not been submitted yet. Please use Submit Attendance instead.',
+      });
+    }
+
+    const incomingRecords = Array.isArray(req.body.records) ? req.body.records : null;
+    if (!incomingRecords || incomingRecords.length === 0) {
+      return res.status(400).json({
+        message: 'Updated attendance records are required.',
+      });
+    }
+
+    const rosterFilter =
+      scope.type === 'day'
+        ? { batchId: { $in: getDayAllocation(scope.dayKey).batchIds } }
+        : { batchId: scope.batchId };
+    const roomMap = scope.type === 'day' ? getRoomMapForDay(scope.dayKey) : new Map();
+
+    const rosterStudents = await Student.find(rosterFilter)
+      .sort({ batchId: 1, regNo: 1 })
+      .lean();
+    rosterStudents.sort((a, b) => {
+      if ((a.batchId || 0) !== (b.batchId || 0)) return (a.batchId || 0) - (b.batchId || 0);
+      const secCmp = String(a.section || '').localeCompare(String(b.section || ''), undefined, {
+        numeric: true,
+      });
+      if (secCmp !== 0) return secCmp;
+      return String(a.regNo || '').localeCompare(String(b.regNo || ''), undefined, {
+        numeric: true,
+        sensitivity: 'base',
+      });
+    });
+
+    // Validate incoming statuses and build lookup map
+    const existingByStudentId = new Map();
+    for (const rec of existingDoc.records || []) {
+      if (!rec || !rec.studentId) continue;
+      existingByStudentId.set(rec.studentId.toString(), rec);
+    }
+
+    const incomingByStudentId = new Map();
+    for (const raw of incomingRecords) {
+      if (!raw || !raw.studentId) continue;
+      const sid = String(raw.studentId).trim();
+      if (!sid) continue;
+      const status = typeof raw.status === 'string' ? raw.status.trim() : '';
+      if (!VALID_SUBMIT_STATUSES.has(status)) {
+        return res.status(400).json({
+          code: 'INVALID_STATUS',
+          message: `Invalid attendance status "${status || 'empty'}" for student ${raw.regNo || sid}. Use Present or Absent.`,
+        });
+      }
+      incomingByStudentId.set(sid, { ...raw, status });
+    }
+
+    const now = new Date();
+    const unmarkedStudents = [];
+    const updatedRecords = [];
+    let changedCount = 0;
+
+    if (rosterStudents.length > 0) {
+      for (const st of rosterStudents) {
+        const sid = st._id.toString();
+        const prev = existingByStudentId.get(sid);
+        const incoming = incomingByStudentId.get(sid);
+        const resolvedStatus = incoming?.status || prev?.status || '';
+        const batchId = st.batchId || getBatchIdForSection(st.section);
+        const batchName = getBatchName(batchId, st.section);
+        const room = incoming?.room || prev?.room || roomMap.get(st.section) || '';
+
+        if (!VALID_SUBMIT_STATUSES.has(resolvedStatus)) {
+          unmarkedStudents.push({
+            studentId: sid,
+            regNo: String(st.regNo || '').trim().toUpperCase(),
+            name: String(st.name || '').trim(),
+            section: String(st.section || '').trim(),
+            batchId: [1, 2, 3].includes(batchId) ? batchId : undefined,
+            batchName,
+            room,
+          });
+          continue;
+        }
+
+        if (prev && prev.status !== resolvedStatus) {
+          changedCount += 1;
+        } else if (!prev) {
+          changedCount += 1;
+        }
+
+        updatedRecords.push({
+          studentId: st._id,
+          regNo: String(st.regNo || prev?.regNo || '').trim().toUpperCase(),
+          name: String(st.name ?? prev?.name ?? '').trim(),
+          section: String(st.section || prev?.section || '').trim(),
+          batchId: [1, 2, 3].includes(batchId) ? batchId : prev?.batchId,
+          batchName,
+          room,
+          status: resolvedStatus,
+          clientUpdatedAt: Number(incoming?.clientUpdatedAt) || now.getTime(),
+          updatedAt: now,
+        });
+      }
+    } else {
+      for (const [sid, incoming] of incomingByStudentId.entries()) {
+        const prev = existingByStudentId.get(sid);
+        if (!prev || prev.status !== incoming.status) {
+          changedCount += 1;
+        }
+        updatedRecords.push(buildNormalizedEntry(incoming, prev || {}));
+      }
+    }
+
+    if (unmarkedStudents.length > 0) {
+      const count = unmarkedStudents.length;
+      return res.status(400).json({
+        code: 'ATTENDANCE_INCOMPLETE',
+        message: `Attendance incomplete: ${count} ${count === 1 ? 'student is' : 'students are'} unmarked. Please mark every student Present or Absent before saving changes.`,
+        unmarkedCount: count,
+        unmarkedStudents,
+      });
+    }
+
+    if (updatedRecords.length === 0) {
+      return res.status(400).json({
+        message: 'Cannot save empty attendance records.',
+      });
+    }
+
+    // Keep section confirmation counts aligned with updated records while preserving original timestamps
+    const sectionTotalsMap = new Map();
+    for (const rec of updatedRecords) {
+      if (!sectionTotalsMap.has(rec.section)) {
+        sectionTotalsMap.set(rec.section, {
+          total: 0,
+          present: 0,
+          absent: 0,
+          batchId: rec.batchId,
+          room: rec.room || '',
+        });
+      }
+      const bucket = sectionTotalsMap.get(rec.section);
+      bucket.total += 1;
+      if (rec.status === 'Present') bucket.present += 1;
+      else if (rec.status === 'Absent') bucket.absent += 1;
+    }
+
+    const existingConfirmBySection = new Map();
+    for (const sc of existingDoc.sectionConfirmations || []) {
+      if (sc && sc.section) existingConfirmBySection.set(sc.section, { ...sc });
+    }
+
+    const nextConfirmations = Array.from(sectionTotalsMap.entries()).map(([section, counts]) => {
+      const prevConfirm = existingConfirmBySection.get(section);
+      if (prevConfirm) {
+        return {
+          ...prevConfirm,
+          total: counts.total,
+          present: counts.present,
+          absent: counts.absent,
+          status: 'confirmed',
+        };
+      }
+      return {
+        section,
+        batchId: counts.batchId,
+        room: counts.room,
+        status: 'confirmed',
+        confirmedAt: existingDoc.submittedAt || existingDoc.updatedAt || now,
+        confirmedBy: existingDoc.submittedBy || req.user.userId,
+        reopenCount: 0,
+        reopenReason: '',
+        total: counts.total,
+        present: counts.present,
+        absent: counts.absent,
+      };
+    });
+
+    const summaryCounts = summarizeRecords(updatedRecords);
+    const nextTopic =
+      req.body.topic !== undefined
+        ? String(req.body.topic || '').trim()
+        : existingDoc.topic || '';
+    const editorName = String(req.user.name || req.user.email || 'Coordinator').trim();
+
+    const nextAuditLog = [
+      ...(existingDoc.auditLog || []),
+      {
+        action: 'session_edited',
+        section: 'ALL',
+        note: `Updated ${changedCount} ${changedCount === 1 ? 'student' : 'students'} by ${editorName}: ${summaryCounts.present} Present, ${summaryCounts.absent} Absent (${summaryCounts.total} total)`,
+        by: req.user.userId,
+        at: now,
+      },
+    ];
+
+    const saved = await AttendanceRecord.findOneAndUpdate(
+      { _id: existingDoc._id, status: { $ne: 'draft' } },
+      {
+        $set: {
+          topic: nextTopic,
+          status: 'submitted',
+          records: updatedRecords,
+          sectionConfirmations: scope.type === 'day' ? nextConfirmations : existingDoc.sectionConfirmations || [],
+          auditLog: nextAuditLog,
+          submittedAt: existingDoc.submittedAt || existingDoc.updatedAt || now,
+          submittedBy: existingDoc.submittedBy,
+          lastEditedAt: now,
+          lastEditedBy: req.user.userId,
+          lastEditedByName: editorName,
+          editCount: (existingDoc.editCount || 0) + 1,
+          updatedBy: req.user.userId,
+        },
+      },
+      { new: true, runValidators: true }
+    ).lean();
+
+    if (!saved) {
+      return res.status(409).json({
+        code: 'CONCURRENT_UPDATE',
+        message: 'Could not update attendance because the session state changed. Please refresh and try again.',
+      });
+    }
+
+    return res.json({
+      message: 'Attendance updated successfully.',
+      attendance: saved,
+      summary: summaryCounts,
+      changedCount,
+    });
+  } catch (err) {
     return next(err);
   }
 });

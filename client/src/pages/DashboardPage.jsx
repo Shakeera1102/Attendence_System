@@ -55,6 +55,13 @@ export default function DashboardPage() {
   const [endDate, setEndDate] = useState(today);
   const [batchFilter, setBatchFilter] = useState('all');
   const [exportingType, setExportingType] = useState('');
+  const [rangeSummary, setRangeSummary] = useState({
+    loading: false,
+    error: '',
+    totalStudents: 0,
+    sessionsMatched: 0,
+    avgPercentage: 0,
+  });
 
   const fetchDays = async () => {
     setLoading(true);
@@ -78,6 +85,64 @@ export default function DashboardPage() {
     fetchDays();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (!startDate || !endDate) return;
+    if (startDate > endDate) {
+      setRangeSummary({
+        loading: false,
+        error: 'Start Date cannot be after End Date.',
+        totalStudents: 0,
+        sessionsMatched: 0,
+        avgPercentage: 0,
+      });
+      return;
+    }
+
+    let cancelled = false;
+    async function loadRangeSummary() {
+      setRangeSummary((prev) => ({ ...prev, loading: true, error: '' }));
+      try {
+        const res = await api.get('/attendance/report', {
+          params: {
+            startDate,
+            endDate,
+            day: 'all',
+            batchId: batchFilter,
+          },
+        });
+        if (cancelled) return;
+        const rows = res.data.rows || [];
+        const sessionsMatched = Number(res.data.sessionsMatched || 0);
+        const avg =
+          rows.length > 0 && sessionsMatched > 0
+            ? rows.reduce((sum, r) => sum + (Number.isFinite(r.percentageValue) ? r.percentageValue : 0), 0) /
+              rows.length
+            : 0;
+        setRangeSummary({
+          loading: false,
+          error: '',
+          totalStudents: rows.length,
+          sessionsMatched,
+          avgPercentage: Number(avg.toFixed(2)),
+        });
+      } catch (err) {
+        if (cancelled) return;
+        setRangeSummary({
+          loading: false,
+          error: err.response?.data?.message || 'Unable to load range summary.',
+          totalStudents: 0,
+          sessionsMatched: 0,
+          avgPercentage: 0,
+        });
+      }
+    }
+
+    loadRangeSummary();
+    return () => {
+      cancelled = true;
+    };
+  }, [startDate, endDate, batchFilter]);
 
   const handleAddStudent = async ({ regNo, name, batchId, section }) => {
     setAddingStudent(true);
@@ -302,6 +367,53 @@ export default function DashboardPage() {
                   <span className="hidden sm:inline">Download PDF (.pdf)</span>
                 </button>
               </div>
+            </div>
+
+            {/* Compact Live Date-Range Summary Strip */}
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#DBEAFE] pt-2.5 text-xs">
+              {rangeSummary.loading ? (
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#2563EB]">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Calculating attendance for selected range...
+                </span>
+              ) : rangeSummary.error ? (
+                <span className="font-semibold text-[#991B1B]">{rangeSummary.error}</span>
+              ) : (
+                <>
+                  <span className="font-semibold text-[#475569]">
+                    Range:{' '}
+                    <strong className="font-mono text-[#1D4ED8]">
+                      {startDate === endDate
+                        ? formatDDMMYYYY(startDate)
+                        : `${formatDDMMYYYY(startDate)} to ${formatDDMMYYYY(endDate)}`}
+                    </strong>{' '}
+                    •{' '}
+                    <strong className="text-[#1E293B]">
+                      {batchFilter === 'all' ? 'All Batches' : `Batch ${batchFilter}`}
+                    </strong>
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2 font-bold">
+                    <span className="rounded-full border border-[#DBEAFE] bg-white px-2.5 py-0.5 text-[#1D4ED8]">
+                      {rangeSummary.sessionsMatched}{' '}
+                      {rangeSummary.sessionsMatched === 1 ? 'Session' : 'Sessions'}
+                    </span>
+                    <span className="rounded-full border border-[#DBEAFE] bg-white px-2.5 py-0.5 text-[#334155]">
+                      {rangeSummary.totalStudents} Students
+                    </span>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 ${
+                        rangeSummary.avgPercentage >= 75
+                          ? 'bg-[#D1FAE5] text-[#065F46]'
+                          : rangeSummary.avgPercentage >= 50
+                          ? 'bg-[#FEF3C7] text-[#92400E]'
+                          : 'bg-[#FEE2E2] text-[#991B1B]'
+                      }`}
+                    >
+                      Avg: {rangeSummary.avgPercentage.toFixed(2)}%
+                    </span>
+                  </div>
+                </>
+              )}
             </div>
           </div>
         </section>

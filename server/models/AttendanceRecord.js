@@ -117,7 +117,7 @@ const auditLogEntrySchema = new mongoose.Schema(
   {
     action: {
       type: String,
-      enum: ['section_confirmed', 'section_reopened', 'session_submitted'],
+      enum: ['section_confirmed', 'section_reopened', 'session_submitted', 'session_edited'],
       required: true,
     },
     section: {
@@ -194,6 +194,22 @@ const attendanceRecordSchema = new mongoose.Schema(
     submittedBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
+    },
+    lastEditedAt: {
+      type: Date,
+    },
+    lastEditedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+    },
+    lastEditedByName: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    editCount: {
+      type: Number,
+      default: 0,
     },
     updatedBy: {
       type: mongoose.Schema.Types.ObjectId,

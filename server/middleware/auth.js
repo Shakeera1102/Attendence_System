@@ -28,4 +28,20 @@ function authMiddleware(req, res, next) {
   }
 }
 
-module.exports = { authMiddleware, getJwtSecret };
+const ALLOWED_COORDINATOR_ROLES = new Set(['coordinator', 'admin']);
+
+function requireCoordinator(req, res, next) {
+  if (!req.user) {
+    return res.status(401).json({ message: 'Authentication required. Please log in.' });
+  }
+  const role = String(req.user.role || '').trim().toLowerCase();
+  if (!ALLOWED_COORDINATOR_ROLES.has(role)) {
+    return res.status(403).json({
+      code: 'FORBIDDEN',
+      message: 'Only authorized coordinators have permission to edit submitted attendance.',
+    });
+  }
+  return next();
+}
+
+module.exports = { authMiddleware, requireCoordinator, getJwtSecret };

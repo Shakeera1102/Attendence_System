@@ -5,6 +5,7 @@ const Batch = require('../models/Batch');
 const Student = require('../models/Student');
 const AttendanceRecord = require('../models/AttendanceRecord');
 const { authMiddleware } = require('../middleware/auth');
+const { getISTDateString } = require('../utils/timezone');
 
 const router = express.Router();
 const upload = multer({
@@ -42,7 +43,7 @@ function sortSections(sections, canonicalOrder) {
 router.get('/', authMiddleware, async (req, res, next) => {
   try {
     const batches = await Batch.find().sort({ batchId: 1 }).lean();
-    const today = req.query.date || getTodayDateString();
+    const today = req.query.date || getISTDateString();
 
     const [studentCounts, sectionCounts, attendanceRecords, sessionCounts] = await Promise.all([
       Student.aggregate([

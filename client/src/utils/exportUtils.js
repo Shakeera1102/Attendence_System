@@ -1,12 +1,22 @@
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable/es';
+import { formatDDMMYYYY } from './dateUtils';
 
 function sanitizeFilePart(value) {
   return String(value || '')
     .trim()
     .replace(/[^a-zA-Z0-9_-]+/g, '_')
     .replace(/^_+|_+$/g, '');
+}
+
+function formatDateRangeLabel(startDate, endDate) {
+  const start = formatDDMMYYYY(startDate);
+  const end = formatDDMMYYYY(endDate);
+  if (startDate && endDate && startDate === endDate) {
+    return start;
+  }
+  return `${start} to ${end}`;
 }
 
 /**
@@ -28,9 +38,10 @@ export function exportReportToExcel({
   const dayLabel = dayFilter === 'all' ? 'All Days' : dayFilter.charAt(0).toUpperCase() + dayFilter.slice(1);
   const batchLabel = batchFilter === 'all' ? 'All Batches' : `Batch ${batchFilter}`;
 
+  const rangeLabel = formatDateRangeLabel(startDate, endDate);
   const sheetData = [
-    ['Vignan Coding Club — Overall Attendance Report'],
-    [`Overall Attendance up to ${endDate} (Initial: 0%)`, `Day: ${dayLabel}`, `Batch: ${batchLabel}`, `Total Students: ${rows.length}`],
+    ['Vignan Coding Club — Attendance Report'],
+    [`Date Range: ${rangeLabel}`, `Day: ${dayLabel}`, `Batch: ${batchLabel}`, `Total Students: ${rows.length}`],
     [],
     ['Reg No', 'Name', 'Batch Name', 'Attendance Percentage (%)'],
   ];
@@ -100,16 +111,17 @@ export function exportReportToPDF({
   doc.setFillColor(37, 99, 235); // #2563EB
   doc.roundedRect(marginX, 28, 6, 68, 3, 3, 'F');
 
+  const rangeLabel = formatDateRangeLabel(startDate, endDate);
   doc.setTextColor(29, 78, 216); // #1D4ED8
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(16);
-  doc.text('Vignan Coding Club — Overall Attendance Report', marginX + 18, 52);
+  doc.text('Vignan Coding Club — Attendance Report', marginX + 18, 52);
 
   doc.setTextColor(71, 85, 105); // #475569
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.5);
   doc.text(
-    `Overall up to: ${endDate} (Initial: 0%)   |   Day: ${dayLabel}   |   Batch: ${batchLabel}   |   Students: ${rows.length}`,
+    `Date Range: ${rangeLabel}   |   Day: ${dayLabel}   |   Batch: ${batchLabel}   |   Students: ${rows.length}`,
     marginX + 18,
     74
   );
@@ -161,7 +173,7 @@ export function exportReportToPDF({
     doc.setFontSize(8);
     doc.setTextColor(148, 163, 184);
     doc.text(
-      `Vignan Coding Club Attendance System  •  From ${startDate} to ${endDate}`,
+      `Vignan Coding Club Attendance System  •  Date Range: ${rangeLabel}`,
       marginX,
       pageHeight - 16
     );
